@@ -1,3 +1,4 @@
-# Windows 進階版 0.2.2
+# Windows 進階版 0.2.3
 
-- 修正 Windows 執行檔內容中的描述為「Screenrecorder螢幕錄影工具 Windows 免安裝進階版」。
+- 錄製麥克風預設開啟。
+- 保留上次錄影設定及手動關閉麥克風功能。
