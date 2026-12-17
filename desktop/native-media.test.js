@@ -69,12 +69,14 @@ test('full conversion and trimmed exports bake in 165%, 50% and mute gains', {ti
   try {
     const original = readAudio(input);
     const originalLevel = level(original,.3,1);
-    for (const [format, gain] of [['mp4',165],['mkv',50],['webm',0]]) {
+    for (const [format, gain] of [['mp4',165],['mkv',50],['webm',0],['webm',300],['mkv',400]]) {
       // Full conversion omits end so it never truncates the source. The final
       // volume node intentionally precedes EOF to verify the gain is held.
       const envelope = [{time:0,gain},{time:3,gain}];
       for (const range of [{}, {start:1,end:3}]) {
         const result = await engine.export(input,path.join(dir,`gain-${gain}.${format}`),{format,...range,volume:envelope});
+        if (gain === 0) assert.ok(result.volumeReport?.muted);
+        else assert.ok(Math.abs(result.volumeReport?.changeDb - 20*Math.log10(gain/100)) < .15, 'measured gain before encoding');
         const audio = readAudio(result.filePath);
         const duration = audio.length/4/48000;
         const expectedDuration = range.end ? 2 : 4;

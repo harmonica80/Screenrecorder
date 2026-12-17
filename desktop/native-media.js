@@ -3,9 +3,14 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 
 function volumeFilter(points, start, duration = Infinity) {
-  const nodes = points.map(p => ({ time: Number(p.time), gain: Number(p.gain) / 100 }))
-    .filter(p => Number.isFinite(p.time) && p.time >= 0 && Number.isFinite(p.gain) && p.gain >= 0 && p.gain <= 2)
-    .sort((a, b) => a.time - b.time);
+  // 0–200% local envelope × 0–400% overall volume. Never silently drop
+  // an edited node and fall back to unity when receiving an invalid gain.
+  const nodes = points.map(p => {
+    const time = Number(p.time), gain = Number(p.gain) / 100;
+    if (!Number.isFinite(time) || time < 0 || !Number.isFinite(gain) || gain < 0 || gain > 8)
+      throw new Error('音量節點超出範圍，請重新設定音量。');
+    return {time, gain};
+  }).sort((a, b) => a.time - b.time);
   if (!nodes.length) return 'volume=1';
   const at = time => {
     const right = nodes.findIndex(p => p.time >= time);
@@ -18,13 +23,40 @@ function volumeFilter(points, start, duration = Infinity) {
   const selected = [{time:0,gain:at(start)}, ...nodes.filter(p => p.time > start && p.time < end).map(p => ({time:p.time-start,gain:p.gain}))];
   if (Number.isFinite(duration)) selected.push({time:duration,gain:at(end)});
   // A full transcode has no duration limit. Hold the final gain through EOF.
-  if (selected.every(p => p.gain === selected[0].gain)) return `volume=${selected[0].gain.toFixed(5)}`;
+  const chain = [
+    'aformat=sample_fmts=fltp',
+    'astats@before=measure_perchannel=none:measure_overall=RMS_level'
+  ];
+  const finish = filter => {
+    chain.push(filter + ':precision=double');
+    if (selected.some(p => p.gain > 1)) {
+      // Prevent overload without auto-normalizing quiet material or delaying audio.
+      chain.push('alimiter=limit=0.98:level=0:latency=1');
+    }
+    chain.push('astats@after=measure_perchannel=none:measure_overall=RMS_level');
+    return chain.join(',');
+  };
+  if (selected.every(p => p.gain === selected[0].gain)) return finish(`volume=${selected[0].gain.toFixed(5)}`);
   let expression = selected.at(-1).gain.toFixed(5);
   for (let i = selected.length - 2; i >= 0; i--) {
     const a = selected[i], b = selected[i+1];
     expression = `if(lt(t,${b.time.toFixed(5)}),${a.gain.toFixed(5)}+(${b.gain.toFixed(5)}-${a.gain.toFixed(5)})*(t-${a.time.toFixed(5)})/${Math.max(.00001,b.time-a.time).toFixed(5)},${expression})`;
   }
-  return `asetpts=PTS-STARTPTS,volume='${expression}':eval=frame`;
+  return finish(`asetpts=PTS-STARTPTS,volume='${expression}':eval=frame`);
+}
+
+// FFmpeg prints both tagged measurements at EOF, in either order.
+function measuredVolume(log) {
+  const read = tag => {
+    const line = log.split('\n').find(s => s.includes('astats@' + tag) && s.includes('RMS level dB:'));
+    const value = line?.split('RMS level dB:').pop().trim();
+    return value === '-inf' ? -Infinity : Number(value);
+  };
+  const before = read('before'), after = read('after');
+  if (Number.isNaN(before) || Number.isNaN(after)) return null;
+  if (before === -Infinity) return {silentSource:true};
+  if (after === -Infinity) return {muted:true};
+  return {changeDb:Math.round((after-before)*10)/10};
 }
 
 function buildArgs(input, output, options) {
@@ -81,9 +113,10 @@ function createNativeMedia(binary) {
         partial = output + '.partial';
         const args = buildArgs(input,partial,options);
         if (state.canceled) throw new Error('已取消影片處理，原始影片仍保留。');
+        let errors = '';
         await new Promise((resolve,reject) => {
           const child = spawn(binary,args,{windowsHide:true,stdio:['ignore','pipe','pipe']}); state.child = child;
-          let errors = '', pending = '';
+          let pending = '';
           child.stdout.on('data', chunk => {
             pending += chunk;
             const lines = pending.split('\n'); pending = lines.pop();
@@ -100,7 +133,7 @@ function createNativeMedia(binary) {
         if (!stat.size) throw new Error('未產生有效影片。');
         await fs.rename(partial,output);
         progress({percent:100});
-        return {filePath:output,bytesWritten:stat.size};
+        return {filePath:output,bytesWritten:stat.size,volumeReport:options.volume?.length ? measuredVolume(errors) : null};
       } catch (error) {
         if (partial) await fs.unlink(partial).catch(()=>{});
         if (output) await fs.unlink(output).catch(()=>{});
