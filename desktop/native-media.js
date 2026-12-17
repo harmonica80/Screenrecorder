@@ -2,7 +2,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 
-function volumeFilter(points, start, duration) {
+function volumeFilter(points, start, duration = Infinity) {
   const nodes = points.map(p => ({ time: Number(p.time), gain: Number(p.gain) / 100 }))
     .filter(p => Number.isFinite(p.time) && p.time >= 0 && Number.isFinite(p.gain) && p.gain >= 0 && p.gain <= 2)
     .sort((a, b) => a.time - b.time);
@@ -15,7 +15,10 @@ function volumeFilter(points, start, duration) {
     return a.gain + (b.gain - a.gain) * (time - a.time) / Math.max(.00001, b.time - a.time);
   };
   const end = start + duration;
-  const selected = [{time:0,gain:at(start)}, ...nodes.filter(p => p.time > start && p.time < end).map(p => ({time:p.time-start,gain:p.gain})), {time:duration,gain:at(end)}];
+  const selected = [{time:0,gain:at(start)}, ...nodes.filter(p => p.time > start && p.time < end).map(p => ({time:p.time-start,gain:p.gain}))];
+  if (Number.isFinite(duration)) selected.push({time:duration,gain:at(end)});
+  // A full transcode has no duration limit. Hold the final gain through EOF.
+  if (selected.every(p => p.gain === selected[0].gain)) return `volume=${selected[0].gain.toFixed(5)}`;
   let expression = selected.at(-1).gain.toFixed(5);
   for (let i = selected.length - 2; i >= 0; i--) {
     const a = selected[i], b = selected[i+1];
@@ -29,6 +32,7 @@ function buildArgs(input, output, options) {
   if (!['mp4','mkv','webm'].includes(format)) throw new Error('輸出格式無效。');
   if (!Number.isFinite(start) || start < 0 || (end != null && (!Number.isFinite(end) || end <= start))) throw new Error('影片時間範圍無效。');
   if (copy && format !== 'mkv') throw new Error('無損快速封裝請選 MKV 格式。');
+  if (copy && volume.some(p => Number(p.gain) !== 100)) throw new Error('無損快速封裝不支援音量調整，請使用精準輸出。');
   if (!['auto','h264','h265'].includes(codec)) throw new Error('影片編碼無效。');
   if (format === 'webm' && codec === 'h265') throw new Error('H.265 請選 MP4 或 MKV。');
   const args = ['-hide_banner','-nostdin','-y'];
@@ -47,8 +51,7 @@ function buildArgs(input, output, options) {
       if (codec === 'h265' && format === 'mp4') args.push('-tag:v','hvc1');
     }
     if (volume.length) {
-      if (end == null) throw new Error('音量編輯需要指定影片結束時間。');
-      args.push('-af',volumeFilter(volume,start,end-start));
+      args.push('-af',volumeFilter(volume,start,end == null ? undefined : end-start));
     }
     args.push('-b:a','160k');
   }

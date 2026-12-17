@@ -3031,7 +3031,7 @@
       videoPlaceholder.classList.add('hidden');
       previewContainer.classList.add('hidden');
       editorPanel.classList.remove('hidden');
-      splitDownloads.innerHTML = '';
+      clearEditorDownloads();
       editorStatus.textContent = '正在讀取影片資訊…';
       recordedDurationSeconds = fallbackDuration;
       editorVideoDuration = 0;
@@ -3394,7 +3394,8 @@
       const position = editorVideoDuration ? seconds / editorVideoDuration : 0;
       const points = [...volumeEnvelopePoints].sort((a, b) => a.position - b.position);
       const rightIndex = points.findIndex(point => point.position >= position);
-      if (rightIndex <= 0) return points[0]?.gain ?? 100;
+      if (rightIndex < 0) return points.at(-1)?.gain ?? 100;
+      if (rightIndex === 0) return points[0]?.gain ?? 100;
       const left = points[rightIndex - 1];
       const right = points[rightIndex];
       const ratio = (position - left.position) / Math.max(0.000001, right.position - left.position);
@@ -3538,12 +3539,24 @@
       }
     }
 
+    function getNativeVolumeEnvelope() {
+      // The timeline stores percentages and normalized positions; FFmpeg needs
+      // percentages and absolute source seconds (also when trimming).
+      if (!volumeEnvelopePoints.some(point => point.gain !== 100)) return [];
+      if (!Number.isFinite(editorVideoDuration) || editorVideoDuration <= 0) throw new Error('影片尚未準備完成。');
+      return volumeEnvelopePoints.map(point => ({
+        time: point.position * editorVideoDuration,
+        gain: point.gain
+      }));
+    }
+
     async function renderClip(start, end, label, useVolumeEnvelope = false) {
       if (isAdvanced) {
+        const volume = useVolumeEnvelope ? getNativeVolumeEnvelope() : [];
         const copy = outputEngineSelect.value === 'native-copy' && label !== '局部音量調整';
+        if (copy && volume.length) throw new Error('目前已調整音量，請選擇「原生精準輸出（套用裁切及音量）」後再輸出。無損快速封裝不會改變音量。');
         const info = await nativeExport({filePath:nativeSourcePath,start,end,label,copy,
-          format:copy ? 'mkv' : advancedFormat.value,
-          volume:useVolumeEnvelope && !copy ? volumeEnvelopePoints.map(p => ({time:p.position*editorVideoDuration,gain:p.gain})) : []});
+          format:copy ? 'mkv' : advancedFormat.value,volume});
         return {desktopFile:info,label};
       }
       if (desktopRecorder) {
@@ -3610,7 +3623,15 @@
       return { blob, extension: mimeType.includes('mp4') ? 'mp4' : 'webm', label };
     }
 
-    function addEditorDownload(result) {
+    function clearEditorDownloads() {
+      for (const link of splitDownloads.querySelectorAll('a[href^="blob:"]')) URL.revokeObjectURL(link.href);
+      splitDownloads.replaceChildren();
+    }
+
+    function addEditorDownload(result, append = false) {
+      // Replace results only after a successful export. A split may append
+      // its second output, while single-file exports show only the latest file.
+      if (!append) clearEditorDownloads();
       if (result.desktopFile) {
         const button = document.createElement('button');
         button.type = 'button';
@@ -3735,9 +3756,12 @@
     document.getElementById('advancedConvertBtn').addEventListener('click', async () => {
       if (!isAdvanced || !beginEditorExport()) return;
       try {
-        const result = await nativeExport({filePath:nativeSourcePath,label:'轉檔'});
+        const volume = getNativeVolumeEnvelope();
+        editorStatus.textContent = volume.length ? '正在轉換完整影片並套用音量，請稍候…' : '正在轉換完整影片，請稍候…';
+        // No start/end cut: convert through EOF even if metadata is approximate.
+        const result = await nativeExport({filePath:nativeSourcePath,label:'轉檔',volume});
         addEditorDownload({desktopFile:result,label:'轉檔'});
-        editorStatus.textContent = '完整影片轉檔完成，原始影片仍保留。';
+        editorStatus.textContent = volume.length ? '完整影片轉檔及音量調整完成。編輯區仍保留原始影片。' : '完整影片轉檔完成，原始影片仍保留。';
       } catch (error) { editorStatus.textContent = error.message; }
       finally { endEditorExport(); }
     });
@@ -3748,7 +3772,7 @@
         exportTrimBtn.disabled = true;
         editorStatus.textContent = '正在輸出裁切影片，請稍候…';
         addEditorDownload(await renderClip(start, end, '裁切', true));
-        editorStatus.textContent = desktopRecorder ? '裁切與音量調整完成，影片已儲存。' : '裁切與音量調整完成，可以下載。';
+        editorStatus.textContent = isAdvanced && outputEngineSelect.value === 'native-copy' ? '無損裁切完成（未調整音量），影片已儲存。' : desktopRecorder ? '裁切與音量調整完成，影片已儲存。編輯區仍保留原始影片。' : '裁切與音量調整完成，可以下載。';
       } catch (error) { editorStatus.textContent = error.message; }
       finally { endEditorExport(); }
     });
@@ -3760,10 +3784,9 @@
         if (!Number.isFinite(split) || split <= 0 || split >= duration) throw new Error('分割時間必須位於影片中間。');
         splitVideoBtn.disabled = true;
         editorStatus.textContent = '正在輸出兩段影片，請稍候…';
-        splitDownloads.innerHTML = '';
         addEditorDownload(await renderClip(0, split, '第1段', true));
-        addEditorDownload(await renderClip(split, duration, '第2段', true));
-        editorStatus.textContent = desktopRecorder ? '分割與音量調整完成，兩段影片已分別儲存。' : '分割與音量調整完成，可以分別下載兩段影片。';
+        addEditorDownload(await renderClip(split, duration, '第2段', true), true);
+        editorStatus.textContent = isAdvanced && outputEngineSelect.value === 'native-copy' ? '無損分割完成（未調整音量），兩段影片已分別儲存。' : desktopRecorder ? '分割與音量調整完成，兩段影片已分別儲存。' : '分割與音量調整完成，可以分別下載兩段影片。';
       } catch (error) { editorStatus.textContent = error.message; }
       finally { endEditorExport(); }
     });
@@ -3795,7 +3818,7 @@
       recordedChunks = [];
       videoArea.classList.remove('border-emerald-400');
       editorPanel.classList.add('hidden');
-      splitDownloads.innerHTML = '';
+      clearEditorDownloads();
     }
 
     async function beginNextRecording() {
