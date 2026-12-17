@@ -239,6 +239,13 @@
     #resetMasterGain { border:1px solid #cbd5e1; background:white; padding:3px 9px; border-radius:6px; }
     #editorGainControls label { display:inline-flex; align-items:center; gap:5px; }
     #waveformTrack { position: relative; height: 46px; margin-top: 4px; overflow: hidden; border-radius: 8px; background: #0f172a; }
+    #waveformTrack.advanced-envelope { height: 104px; overflow:visible; }
+    #waveformTrack.advanced-envelope canvas { border-radius:8px; }
+    #waveformTrack.advanced-envelope::after { content:""; position:absolute; left:0; right:0; top:58%; border-top:1px dashed #94a3b8; pointer-events:none; }
+    .advanced-envelope #volumeEnvelopeSvg { overflow:visible; }
+    #editorGainControls #volumeGainValue { position:static; flex-basis:100%; padding:0; background:transparent; color:#334155; font-size:13px; font-variant-numeric:tabular-nums; }
+    #editorGainHelp { font-size:12px; color:#475569; margin-top:5px; line-height:1.6; }
+    #resetEnvelope { border:1px solid #cbd5e1; background:white; padding:3px 9px; border-radius:6px; }
     #waveformCanvas { display: block; width: 100%; height: 100%; }
     #waveformStatus { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #94a3b8; font-size: 11px; pointer-events: none; }
     #volumeEnvelopeSvg { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 5; cursor: crosshair; touch-action: none; }
@@ -712,9 +719,11 @@
             <label for="editorMasterGain">整體音量</label>
             <input id="editorMasterGain" type="range" min="0" max="400" step="5" value="100">
             <output id="masterGainValue" for="editorMasterGain">100%</output>
-            <button id="resetMasterGain" type="button">還原 100%</button>
+            <button id="resetMasterGain" type="button">整體還原 100%</button>
+            <button id="resetEnvelope" type="button">重設白線</button>
             <label><input type="checkbox" id="listenOriginal">試聽原音</label>
           </div>
+          <div id="editorGainHelp" hidden>整體音量調整全片，白線調整局部（0～400%）。兩者相乘，虛線代表白線 100%。</div>
           <p class="text-[11px] text-slate-500 mt-1">點擊縮圖可定位；拖曳左右把手裁切。點擊聲波新增音量節點、拖曳調整，右鍵刪除節點。</p>
         </div>
         <div class="grid grid-cols-3 gap-3">
@@ -1069,7 +1078,7 @@
         notice.querySelector('button').onclick = () => desktopRecorder.cancelNative();
         document.body.appendChild(notice);
         desktopRecorder.onNativeProgress(progress => {
-          const text = progress.percent == null ? `影片處理中：已處理 ${Math.round(progress.seconds || 0)} 秒` : `影片處理中：${progress.percent}%`;
+          const text = progress.stage === 'meter' ? '正在讀取成品音軌，比對音量…' : progress.percent == null ? `影片處理中：已處理 ${Math.round(progress.seconds || 0)} 秒` : `影片處理中：${progress.percent}%`;
           notice.querySelector('span').textContent = text;
           if (editorExportBusy) editorStatus.textContent = text;
         });
@@ -3269,7 +3278,7 @@
         if (loadGeneration !== editorLoadGeneration) return;
 
         const cssWidth = Math.max(320, timelineTrack.clientWidth);
-        const cssHeight = 46;
+        const cssHeight = waveformTrack.clientHeight || 46;
         const pixelRatio = Math.min(2, window.devicePixelRatio || 1);
         waveformCanvas.width = Math.round(cssWidth * pixelRatio);
         waveformCanvas.height = Math.round(cssHeight * pixelRatio);
@@ -3330,8 +3339,64 @@
     const listenOriginal = document.getElementById('listenOriginal');
     const masterGainValue = document.getElementById('masterGainValue');
     let previewAudio = null;
+    let draggingVolume = false;
     function masterPercent() {
       return isAdvanced ? Number(editorMasterGain.value) : 100;
+    }
+
+    // More vertical space around unity, with room for 400% above it.
+    function gainY(percent) {
+      if (!isAdvanced) return 100 - percent / 2;
+      return percent <= 100 ? 94 - percent * .36 : 58 - (percent - 100) * 52 / 300;
+    }
+    function gainFromY(y) {
+      const raw = !isAdvanced ? 200 - 2 * y : y >= 58 ? (94 - y) / .36 : 100 + (58 - y) * 300 / 52;
+      return Math.max(0, Math.min(isAdvanced ? 400 : 200, Math.round(raw / 5) * 5));
+    }
+    function envelopePolyline() {
+      const coords = [];
+      volumeEnvelopePoints.forEach((point, i) => {
+        const prev = volumeEnvelopePoints[i-1];
+        // Split the drawing at the change of scale. Audio ramps remain linear.
+        if (isAdvanced && prev && (prev.gain - 100) * (point.gain - 100) < 0) {
+          const pos = prev.position + (point.position - prev.position) * (100 - prev.gain) / (point.gain - prev.gain);
+          coords.push(`${pos*1000},58`);
+        }
+        coords.push(`${point.position * 1000},${gainY(point.gain)}`);
+      });
+      return coords.join(' ');
+    }
+    function updateGainReadout(node = activeVolumeNode) {
+      if (!isAdvanced) return;
+      const seconds = node ? node.position * editorVideoDuration : playbackVideo.currentTime || 0;
+      const local = node ? node.gain : getEnvelopeGainAt(seconds);
+      const total = masterPercent() * local / 100;
+      const db = total > 0 ? 20 * Math.log10(total/100) : -Infinity;
+      const dbText = total > 0 ? `${db>0?'+':''}${db.toFixed(1)} dB` : '靜音';
+      const label = listenOriginal.checked ? '試聽原音 · ' : '';
+      volumeGainValue.textContent = `${label}${formatTimelineTime(seconds)}　整體 ${masterPercent()}% × 白線 ${Math.round(local)}% ＝ 設定 ${Math.round(total)}%（${dbText}）`;
+    }
+
+    // Scale into the WaveShaper domain before softening peaks. Below the
+    // knee, match the exact linear gain used by the native export filter.
+    function createPreviewOutput(context, gain) {
+      const scale = context.createGain(), shape = context.createWaveShaper();
+      scale.gain.value = 1/16;
+      const linear = new Float32Array(32769), rounded = new Float32Array(32769);
+      for (let i=0; i<linear.length; i++) {
+        const x = 16 * (2*i/(linear.length-1)-1);
+        linear[i] = x;
+        rounded[i] = Math.abs(x) <= .56 ? x : Math.sign(x)*(.56+.25*Math.tanh((Math.abs(x)-.56)/.25));
+      }
+      gain.connect(scale);
+      scale.connect(shape);
+      shape.connect(context.destination);
+      let active;
+      return {output:shape, protect(enabled) {
+        if (enabled === active) return;
+        shape.curve = enabled ? rounded : linear;
+        active = enabled;
+      }};
     }
 
     // The media element's own volume cannot amplify beyond unity. Use one
@@ -3344,12 +3409,13 @@
         if (!previewAudio) {
           const context = new AudioContext();
           const gain = context.createGain();
-          gain.connect(context.destination);
+          const output = createPreviewOutput(context, gain);
           const source = context.createMediaElementSource(playbackVideo);
           source.connect(gain);
-          previewAudio = {context, source, gain};
+          previewAudio = {context, source, gain, ...output};
         }
         const {context, gain} = previewAudio;
+        previewAudio.protect(!listenOriginal.checked && volumeEnvelopePoints.some(p => p.gain * masterPercent() > 10000));
         if (!playbackVideo.paused && context.state === 'suspended') {
           context.resume().catch(() => { editorStatus.textContent = '無法啟動試聽音訊，請再按一次播放。'; });
         }
@@ -3368,7 +3434,15 @@
       }
     }
     if (isAdvanced) {
-      document.getElementById('editorGainControls').hidden = false;
+      waveformTrack.classList.add('advanced-envelope');
+      const gainControls = document.getElementById('editorGainControls');
+      gainControls.hidden = false;
+      gainControls.appendChild(volumeGainValue);
+      document.getElementById('editorGainHelp').hidden = false;
+      document.getElementById('resetEnvelope').addEventListener('click', () => {
+        if (volumeEnvelopePoints.length > 2 && !confirm('要移除所有局部音量節點並將白線重設為 100% 嗎？整體音量會保留。')) return;
+        resetLocalEnvelope();
+      });
       editorMasterGain.addEventListener('input', () => {
         listenOriginal.checked = false;
         renderVolumeEnvelope();
@@ -3377,7 +3451,10 @@
         editorMasterGain.value = '100';
         editorMasterGain.dispatchEvent(new Event('input'));
       });
-      listenOriginal.addEventListener('change', syncEditorAudio);
+      listenOriginal.addEventListener('change', () => { syncEditorAudio(); updateGainReadout(); });
+      playbackVideo.addEventListener('timeupdate', () => {
+        if (!playbackVideo.paused && !draggingVolume) updateGainReadout(null);
+      });
       for (const event of ['play','playing','pause','seeking','seeked','ratechange','loadedmetadata','durationchange']) {
         playbackVideo.addEventListener(event, syncEditorAudio);
       }
@@ -3385,6 +3462,10 @@
 
     function initializeVolumeEnvelope() {
       editorMasterGain.value = '100';
+      resetLocalEnvelope();
+    }
+    function resetLocalEnvelope() {
+      draggingVolume = false;
       listenOriginal.checked = false;
       volumeEnvelopePoints = [
         { position: 0, gain: 100, fixed: true },
@@ -3396,22 +3477,22 @@
 
     function renderVolumeEnvelope(selectedNode = activeVolumeNode) {
       volumeEnvelopePoints.sort((a, b) => a.position - b.position);
-      volumeEnvelopeLine.setAttribute('points', volumeEnvelopePoints.map(point => `${point.position * 1000},${100 - point.gain / 2}`).join(' '));
+      volumeEnvelopeLine.setAttribute('points', envelopePolyline());
       volumeEnvelopeNodes.replaceChildren();
       volumeEnvelopePoints.forEach(point => {
         const node = document.createElementNS('http://www.w3.org/2000/svg', 'ellipse');
         node.setAttribute('cx', point.position * 1000);
-        node.setAttribute('cy', 100 - point.gain / 2);
+        node.setAttribute('cy', gainY(point.gain));
         node.setAttribute('rx', point === selectedNode ? 10 : 8);
-        node.setAttribute('ry', point === selectedNode ? 16 : 13);
+        node.setAttribute('ry', isAdvanced ? (point === selectedNode ? 8 : 6) : (point === selectedNode ? 16 : 13));
         node.classList.add('volume-envelope-node');
         volumeEnvelopeNodes.appendChild(node);
       });
-      if (selectedNode) {
+      if (isAdvanced) {
+        updateGainReadout(selectedNode);
+      } else if (selectedNode) {
         const time = selectedNode.position * editorVideoDuration;
-        const combined = Math.round(selectedNode.gain * masterPercent() / 100);
-        const total = masterPercent() === 100 ? '' : ` · 合計 ${combined}%`;
-        volumeGainValue.textContent = `${formatTimelineTime(time)} · 音量 ${selectedNode.gain}%${total}`;
+        volumeGainValue.textContent = `${formatTimelineTime(time)} · 音量 ${selectedNode.gain}%`;
       } else {
         volumeGainValue.textContent = '點擊加入音量節點';
       }
@@ -3423,7 +3504,7 @@
       const rect = waveformTrack.getBoundingClientRect();
       return {
         position: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
-        gain: Math.max(0, Math.min(200, Math.round((1 - (event.clientY - rect.top) / rect.height) * 40) * 5))
+        gain: gainFromY((event.clientY - rect.top) / rect.height * 100)
       };
     }
 
@@ -3432,7 +3513,7 @@
       return volumeEnvelopePoints.find(point => {
         if (!includeFixed && point.fixed) return false;
         const x = rect.left + point.position * rect.width;
-        const y = rect.top + (1 - point.gain / 200) * rect.height;
+        const y = rect.top + gainY(point.gain) / 100 * rect.height;
         return Math.hypot(event.clientX - x, event.clientY - y) <= 14;
       });
     }
@@ -3440,6 +3521,7 @@
     waveformTrack.addEventListener('pointerdown', event => {
       event.preventDefault();
       if (event.button !== 0) return;
+      draggingVolume = true;
       listenOriginal.checked = false;
       const pointer = getEnvelopePointer(event);
       const edge = 7 / waveformTrack.getBoundingClientRect().width;
@@ -3458,7 +3540,9 @@
       activeVolumeNode.gain = pointer.gain;
       renderVolumeEnvelope(activeVolumeNode);
     });
+    waveformTrack.addEventListener('lostpointercapture', () => { draggingVolume = false; });
     waveformTrack.addEventListener('pointerup', event => {
+      draggingVolume = false;
       if (waveformTrack.hasPointerCapture(event.pointerId)) waveformTrack.releasePointerCapture(event.pointerId);
       renderVolumeEnvelope(activeVolumeNode);
     });
@@ -3729,9 +3813,10 @@
           const summary = document.createElement('span');
           summary.className = 'text-xs text-slate-600';
           summary.style.alignSelf = 'center';
-          summary.title = '比較此區段套用音量前後的平均音訊電平（RMS），於編碼前量測。';
-          summary.textContent = report.silentSource ? '原音為靜音' : report.muted ? '輸出為靜音' :
-            `實測音量變化 ${report.changeDb > 0 ? '+' : ''}${report.changeDb.toFixed(1)} dB`;
+          summary.title = '比較整個輸出區段與原音的平均音訊電平（RMS）。局部調整只影響對應片段。';
+          const measure = report.verified ? '成品實測' : '編碼前量測';
+          summary.textContent = report.unavailable ? '沒有音軌或無法量測' : report.silentSource ? '原音為靜音' : report.muted ? '輸出為靜音' :
+            `${measure} ${report.changeDb > 0 ? '+' : ''}${report.changeDb.toFixed(1)} dB${report.limited ? '（已限制過高峰值）' : ''}`;
           splitDownloads.appendChild(summary);
         }
         return;

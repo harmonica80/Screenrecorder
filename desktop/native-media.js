@@ -3,11 +3,11 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 
 function volumeFilter(points, start, duration = Infinity) {
-  // 0–200% local envelope × 0–400% overall volume. Never silently drop
+  // 0–400% local envelope × 0–400% overall volume. Never silently drop
   // an edited node and fall back to unity when receiving an invalid gain.
   const nodes = points.map(p => {
     const time = Number(p.time), gain = Number(p.gain) / 100;
-    if (!Number.isFinite(time) || time < 0 || !Number.isFinite(gain) || gain < 0 || gain > 8)
+    if (!Number.isFinite(time) || time < 0 || !Number.isFinite(gain) || gain < 0 || gain > 16)
       throw new Error('音量節點超出範圍，請重新設定音量。');
     return {time, gain};
   }).sort((a, b) => a.time - b.time);
@@ -30,8 +30,11 @@ function volumeFilter(points, start, duration = Infinity) {
   const finish = filter => {
     chain.push(filter + ':precision=double');
     if (selected.some(p => p.gain > 1)) {
-      // Prevent overload without auto-normalizing quiet material or delaying audio.
-      chain.push('alimiter=limit=0.98:level=0:latency=1');
+      // A loud syllable must not suppress the whole next syllable. Limit
+      // sustained overload first, then round only the highest samples.
+      chain.push('astats@requested=measure_perchannel=none:measure_overall=RMS_level',
+        'alimiter=limit=1:level_in=0.5:level_out=2:attack=1:release=12:level=0:latency=1',
+        "aeval=exprs='sgn(val(ch))*if(lte(abs(val(ch)),0.56),abs(val(ch)),0.56+0.25*tanh((abs(val(ch))-0.56)/0.25))':c=same");
     }
     chain.push('astats@after=measure_perchannel=none:measure_overall=RMS_level');
     return chain.join(',');
@@ -45,18 +48,41 @@ function volumeFilter(points, start, duration = Infinity) {
   return finish(`asetpts=PTS-STARTPTS,volume='${expression}':eval=frame`);
 }
 
-// FFmpeg prints both tagged measurements at EOF, in either order.
-function measuredVolume(log) {
-  const read = tag => {
-    const line = log.split('\n').find(s => s.includes('astats@' + tag) && s.includes('RMS level dB:'));
-    const value = line?.split('RMS level dB:').pop().trim();
-    return value === '-inf' ? -Infinity : Number(value);
-  };
-  const before = read('before'), after = read('after');
-  if (Number.isNaN(before) || Number.isNaN(after)) return null;
+function rmsReading(log, tag) {
+  const lines = log.split('\n');
+  const line = lines.findLast(s => s.includes('astats@' + tag) && s.includes('RMS level dB:'));
+  const value = line?.split('RMS level dB:').pop().trim();
+  return value === '-inf' ? -Infinity : Number(value);
+}
+
+// Read back only the encoded audio, with no video decode or PCM buffering.
+// Failure to meter a successfully written file must not lose the export.
+function readEncodedLevel(binary, file, state) {
+  return new Promise(resolve => {
+    const args = ['-hide_banner','-nostdin','-nostats','-i',file,'-map','0:a:0',
+      '-vn','-af','astats@encoded=measure_perchannel=none:measure_overall=RMS_level','-f','null','-'];
+    const child = spawn(binary,args,{windowsHide:true,stdio:['ignore','ignore','pipe']});
+    state.child = child;
+    let log = '';
+    child.stderr.on('data',chunk => { log = (log+chunk).slice(-6000); });
+    child.once('error',()=>resolve(NaN));
+    child.once('close',code=>resolve(code === 0 ? rmsReading(log,'encoded') : NaN));
+  });
+}
+
+function measuredVolume(log, encoded) {
+  const before = rmsReading(log,'before');
+  const requested = rmsReading(log,'requested');
+  const filtered = rmsReading(log,'after');
+  const verified = !Number.isNaN(encoded);
+  const after = verified ? encoded : filtered;
+  if (Number.isNaN(before) || Number.isNaN(after)) return {unavailable:true};
   if (before === -Infinity) return {silentSource:true};
-  if (after === -Infinity) return {muted:true};
-  return {changeDb:Math.round((after-before)*10)/10};
+  if (after === -Infinity || filtered === -Infinity) return {muted:true,verified};
+  return {
+    changeDb:Math.round((after-before)*10)/10, verified,
+    limited:Number.isFinite(requested) && requested - filtered > 0.5
+  };
 }
 
 function buildArgs(input, output, options) {
@@ -131,9 +157,19 @@ function createNativeMedia(binary) {
         });
         const stat = await fs.stat(partial);
         if (!stat.size) throw new Error('未產生有效影片。');
+        let volumeReport = null;
+        if (options.volume?.length && !options.copy) {
+          let encoded = NaN;
+          if (!Number.isNaN(rmsReading(errors,'before'))) {
+            progress({stage:'meter'});
+            if (!state.canceled) encoded = await readEncodedLevel(binary, partial, state);
+          }
+          volumeReport = measuredVolume(errors, encoded);
+        }
+        if (state.canceled) throw new Error('已取消影片處理，原始影片仍保留。');
         await fs.rename(partial,output);
         progress({percent:100});
-        return {filePath:output,bytesWritten:stat.size,volumeReport:options.volume?.length ? measuredVolume(errors) : null};
+        return {filePath:output,bytesWritten:stat.size,volumeReport};
       } catch (error) {
         if (partial) await fs.unlink(partial).catch(()=>{});
         if (output) await fs.unlink(output).catch(()=>{});

@@ -75,8 +75,9 @@ test('full conversion and trimmed exports bake in 165%, 50% and mute gains', {ti
       const envelope = [{time:0,gain},{time:3,gain}];
       for (const range of [{}, {start:1,end:3}]) {
         const result = await engine.export(input,path.join(dir,`gain-${gain}.${format}`),{format,...range,volume:envelope});
+        assert.ok(result.volumeReport?.verified,'output file audio re-measured');
         if (gain === 0) assert.ok(result.volumeReport?.muted);
-        else assert.ok(Math.abs(result.volumeReport?.changeDb - 20*Math.log10(gain/100)) < .15, 'measured gain before encoding');
+        else assert.ok(Math.abs(result.volumeReport?.changeDb - 20*Math.log10(gain/100)) < .3, 'measured gain after encoding');
         const audio = readAudio(result.filePath);
         const duration = audio.length/4/48000;
         const expectedDuration = range.end ? 2 : 4;
@@ -96,4 +97,31 @@ test('full conversion and trimmed exports bake in 165%, 50% and mute gains', {ti
     assert.ok(Math.abs(level(cutAudio,1.7,1.9)/originalLevel-1.4)<.08);
     assert.throws(()=>buildArgs(input,'unused.mkv',{format:'mkv',copy:true,volume:ramp}),/不支援音量調整/);
   } finally { await fs.rm(dir,{recursive:true,force:true}); }
+});
+
+test('higher gain raises measured speech-like peaks and quiet passages in full and trimmed files', {timeout:90000}, async t => {
+  try { await fs.access(binary); } catch { t.skip('native FFmpeg unavailable'); return; }
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(),'editor-gain-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const input = path.join(dir,'pulses.mp4');
+  const fixture = spawnSync(binary,['-v','error','-f','lavfi','-i','color=s=160x90:r=10',
+    '-f','lavfi','-i',"aevalsrc=exprs='(0.06+0.34*pow(max(0,sin(2*PI*4*t)),6))*sin(2*PI*440*t)':s=48000",
+    '-t','3','-ac','2','-c:v','libx264','-c:a','aac',input],{windowsHide:true});
+  assert.equal(fixture.status,0,fixture.stderr?.toString());
+  const engine = createNativeMedia(binary);
+  for (const range of [{},{start:.5,end:2.5}]) {
+    let previous = 0;
+    for (const gain of [200,400,800]) {
+      const result = await engine.export(input,path.join(dir,'adjusted.mp4'),{format:'mp4',...range,volume:[{time:0,gain},{time:3,gain}]});
+      const report=result.volumeReport;
+      assert.ok(report.verified);
+      assert.ok(report.changeDb > previous + 1,JSON.stringify({range,gain,report,previous}));
+      if(gain >= 400) assert.equal(report.limited,true);
+      previous=report.changeDb;
+    }
+  }
+  const canceled = engine.export(input,path.join(dir,'cancel.mp4'),{format:'mp4',volume:[{time:0,gain:400}]},
+    progress => {if (progress.stage==='meter') engine.cancel()});
+  await assert.rejects(canceled,/取消/);
+  assert.ok(!(await fs.readdir(dir)).some(f=>f.includes('cancel')||f.endsWith('.partial')));
 });

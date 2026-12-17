@@ -33,7 +33,7 @@ async function measure() {
   syncEditorAudio();
   if (!previewAudio) throw new Error(editorStatus.textContent || 'No preview graph');
   const meter = previewAudio.context.createAnalyser();
-  previewAudio.gain.connect(meter);
+  previewAudio.output.connect(meter);
   const sample = async () => {
     const data = new Float32Array(meter.fftSize);
     for(let n=0;n<15;n++) {
@@ -52,8 +52,14 @@ async function measure() {
   const louder = await sample();
   setGain(50);
   const quieter = await sample();
+  setGain(100);
+  for (const p of volumeEnvelopePoints) p.gain=400;
+  renderVolumeEnvelope();
+  const raisedLine = await sample();
+  setGain(200);
+  const both = await sample();
   playbackVideo.pause();
-  return [first/original,louder/original,quieter/original];
+  return [first/original,louder/original,quieter/original,raisedLine/original,both/original];
 }
 setTimeout(()=>app.exit(1),45000).unref();
 app.whenReady().then(async()=>{
@@ -75,6 +81,6 @@ app.whenReady().then(async()=>{
     })()
   `,true);
   console.log('Preview RMS ratios vs original',ratios);
-  [1.65,3,.5].forEach((expected,i)=>assert.ok(Math.abs(ratios[i]-expected)<.09));
+  [1.65,3,.5,4,8].forEach((expected,i)=>assert.ok(Math.abs(ratios[i]-expected)<Math.max(.09,expected*.04)));
   app.exit(0);
 }).catch(err=>{console.error(err);app.exit(1)});

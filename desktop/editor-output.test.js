@@ -125,6 +125,7 @@ test('preview matches the master × local curve, bypasses only for listening, an
       cancelScheduledValues(){ramps.length=0},
       linearRampToValueAtTime(gain,time){ramps.push([gain,time])}
     }}}
+    createWaveShaper(){return {connect(){}}}
     createMediaElementSource(){sources++;return {connect(){}}}
   }
   const ctx = vm.createContext({
@@ -137,10 +138,12 @@ test('preview matches the master × local curve, bypasses only for listening, an
   });
   vm.runInContext(block("    const editorMasterGain = document.getElementById(", '    function scheduleVolumeEnvelope('),ctx);
   for (const clientX of [1,999]) {
-    handlers.wavepointerdown({preventDefault(){},button:0,clientX,clientY:35});
+    handlers.wavepointerdown({preventDefault(){},button:0,clientX,clientY:ctx.gainY(165)*2});
     handlers.wavepointerup({});
   }
   assert.deepEqual(Array.from(ctx.volumeEnvelopePoints,p=>p.gain),[165,165]);
+  for (let g=0;g<=400;g+=5) assert.equal(ctx.gainFromY(ctx.gainY(g)),g);
+  assert.equal(ctx.gainFromY(-5),400);
   ctx.playbackVideo.paused=false;
   handlers.playerplay();
   assert.ok(Math.abs(values.at(-1)-1.65)<1e-6);
@@ -160,6 +163,19 @@ test('preview matches the master × local curve, bypasses only for listening, an
   assert.deepEqual(ramps,[[0,3.5]]);
   ctx.initializeVolumeEnvelope();
   assert.equal(values.at(-1),1);
+  for (const clientX of [1,999]) {
+    handlers.wavepointerdown({preventDefault(){},button:0,clientX,clientY:0});
+    handlers.wavepointerup({});
+  }
+  assert.deepEqual(Array.from(ctx.volumeEnvelopePoints,p=>p.gain),[400,400]);
+  assert.equal(values.at(-1),4);
+  controls.editorMasterGain.value='200';
+  handlers.editorMasterGaininput();
+  assert.match(ctx.volumeGainValue.textContent,/整體 200% × 白線 400% ＝ 設定 800%/);
+  assert.equal(values.at(-1),8);
+  handlers.resetEnvelopeclick();
+  assert.equal(values.at(-1),2);
+  assert.equal(controls.editorMasterGain.value,'200');
   assert.equal(sources,1);
   assert.equal(ctx.editorStatus.textContent,undefined);
 });
