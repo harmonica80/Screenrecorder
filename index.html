@@ -1087,8 +1087,94 @@
     const watermarkImage = new Image();
     let segmentationLoopId = null;
 
-    outputEngineSelect.value = window.recordingPreferences.storage.getItem('screenRecorderOutputEngine') || 'fast';
-    outputEngineSelect.addEventListener('change', () => window.recordingPreferences.storage.setItem('screenRecorderOutputEngine', outputEngineSelect.value));
+    if (!desktopRecorder) {
+      const prefs = window.recordingPreferences.storage;
+      const row = outputEngineSelect.parentElement;
+      const info = row.nextElementSibling;
+      outputEngineSelect.innerHTML = `
+        <option value="fast">原始畫質（快速處理）</option>
+        <option value="compatible">相容模式（依來源估算）</option>
+        <option value="custom">自訂畫質</option>
+        <option value="compress">壓縮模式（降低位元率）</option>`;
+      outputEngineSelect.value = prefs.getItem('webEditorModeV2') || 'fast';
+      if (!outputEngineSelect.value) outputEngineSelect.value = 'fast';
+      row.insertAdjacentHTML('afterend', `
+        <label id="exportRateRow" hidden class="text-xs text-slate-600">影像位元率
+          <input id="exportRate" type="number" min="1" max="50" step="0.1" value="12"
+            class="bg-white border border-slate-200 rounded-lg px-3 py-2" style="width:6rem"> Mbps（1～50）
+        </label>`);
+      const rate = document.getElementById('exportRate');
+      rate.value = prefs.getItem('webEditorRate') || '12';
+      info.className = 'mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-700';
+      info.innerHTML = `<div id="exportSource"></div>
+        <div id="exportTarget" class="font-medium text-indigo-700"></div>
+        <div id="exportSizes"></div>
+        <div id="exportNotice" class="mt-1 text-slate-600"></div>`;
+      editorPanel.querySelector('p').textContent = '裁切與音量調整套用至選取區段，分割則輸出完整影片的前後兩段。';
+      outputEngineSelect.addEventListener('change', () => {
+        prefs.setItem('webEditorModeV2', outputEngineSelect.value);
+        updateExportInfo();
+      });
+      rate.addEventListener('input', updateExportInfo);
+      rate.addEventListener('change', () => {
+        rate.value = customExportMbps();
+        prefs.setItem('webEditorRate', rate.value);
+        updateExportInfo();
+      });
+      splitTimeInput.addEventListener('input', updateExportInfo);
+      playbackVideo.addEventListener('loadedmetadata', updateExportInfo);
+      playbackVideo.addEventListener('resize', updateExportInfo);
+      updateExportInfo();
+    }
+
+    function customExportMbps() {
+      const value = document.getElementById('exportRate').valueAsNumber;
+      return Number.isFinite(value) ? Math.min(50, Math.max(1, Math.round(value * 10) / 10)) : 12;
+    }
+
+    function exportPlan() {
+      const mode = outputEngineSelect.value;
+      const source = editorVideoDuration > 0 && editorSourceBlob?.size
+        ? Math.round(editorSourceBlob.size * 8 / editorVideoDuration) : 0;
+      // File average includes audio and container overhead. Keep that headroom for compatibility.
+      let video = source || 12000000;
+      if (mode === 'custom') video = Math.round(customExportMbps() * 1e6);
+      if (mode === 'compress') video = source ? Math.floor((source - 128000) * 0.5) : 3000000;
+      if (mode === 'fast') return { mode, source, video: null, total: source };
+      video = Math.min(4294967295, Math.max(64000, video));
+      return { mode, source, video, total: video + 128000 };
+    }
+
+    function updateExportInfo() {
+      if (desktopRecorder) return;
+      const signature = [editorVideoDuration, editorSourceBlob?.size, playbackVideo.videoWidth, playbackVideo.videoHeight,
+        editStartInput.value, editEndInput.value, splitTimeInput.value, outputEngineSelect.value,
+        document.getElementById('exportRate').value, volumeEnvelopePoints.some(p => p.gain !== 100)].join('|');
+      if (signature === updateExportInfo.last) return;
+      updateExportInfo.last = signature;
+      const plan = exportPlan();
+      const el = id => document.getElementById(id);
+      el('exportRateRow').hidden = plan.mode !== 'custom';
+      const rate = bits => (bits / 1e6).toFixed(2) + ' Mbps';
+      const size = seconds => plan.total ? formatFileSize(plan.total * seconds / 8) : '待估算';
+      const dimensions = playbackVideo.videoWidth ? playbackVideo.videoWidth + ' × ' + playbackVideo.videoHeight : '等待解析度';
+      el('exportSource').textContent = '來源　' + dimensions + (plan.source ? ' · 平均約 ' + rate(plan.source) + '（含音訊與封裝）' : ' · 位元率未知');
+      el('exportTarget').textContent = plan.mode === 'fast'
+        ? '輸出　沿用原始影像位元率，不重新編碼影像' + (volumeEnvelopePoints.some(p => p.gain !== 100) ? ' · 僅重編音訊' : ' · 保留原始音訊')
+        : '輸出　重新編碼影像 · 目標 ' + rate(plan.video) + ' · 依片長播放輸出';
+      let selection = '請確認選取時間';
+      try {
+        const { start, end } = getEditRange();
+        selection = '裁切或音量調整約 ' + size(end - start);
+      } catch { /* Incomplete time entry. */ }
+      const split = parseEditorTime(splitTimeInput.value);
+      const parts = split > 0 && split < editorVideoDuration ? ' · 分割約 ' + size(split) + ' ＋ ' + size(editorVideoDuration - split) : '';
+      el('exportSizes').textContent = editorVideoDuration ? selection + parts : '';
+      el('exportNotice').textContent = plan.mode === 'fast'
+        ? '首次使用需載入約 31 MB。起點可能提前至前一個關鍵影格。需要更精準的起點或無法快速處理時，請選相容模式。'
+        : (plan.mode === 'compress' ? (plan.source && plan.total >= plan.source ? '來源位元率已很低，輸出可能不會更小。' : '以估算影像位元率的一半為目標，畫質可能下降。') : '') +
+          '預估大小含 128 kbps 音訊，實際大小依畫面內容及瀏覽器編碼結果而定。';
+    }
     if (desktopRecorder) {
       outputEngineSelect.innerHTML = '<option value="compatible">本機輸出（依片段長度播放，直接存檔）</option>';
       outputEngineSelect.value = 'compatible';
@@ -3024,6 +3110,7 @@
       editorStatus.textContent = '正在讀取影片資訊…';
       recordedDurationSeconds = fallbackDuration;
       editorVideoDuration = 0;
+      updateExportInfo();
       let editorInitialized = false;
       const setEditorDuration = () => {
         if (loadGeneration !== editorLoadGeneration) return;
@@ -3146,7 +3233,8 @@
       timelineStartHandle.style.left = `${start / duration * 100}%`;
       timelineEndHandle.style.left = `${end / duration * 100}%`;
       timelinePlayhead.style.left = `${Math.min(100, playbackVideo.currentTime / duration * 100)}%`;
-      splitTimeInput.value = formatEditorTime(Math.max(0, Math.min(duration, playbackVideo.currentTime)));
+      if (desktopRecorder) splitTimeInput.value = formatEditorTime(Math.max(0, Math.min(duration, playbackVideo.currentTime)));
+      else updateExportInfo();
     }
 
     async function buildTimelineThumbnails(loadGeneration, sourceUrl) {
@@ -3309,6 +3397,7 @@
     }
 
     function renderVolumeEnvelope(selectedNode = activeVolumeNode) {
+      updateExportInfo();
       volumeEnvelopePoints.sort((a, b) => a.position - b.position);
       volumeEnvelopeLine.setAttribute('points', volumeEnvelopePoints.map(point => `${point.position * 1000},${100 - point.gain / 2}`).join(' '));
       volumeEnvelopeNodes.replaceChildren();
@@ -3510,8 +3599,12 @@
           '-ss', start.toFixed(3), '-i', mountedInput, '-t', (end - start).toFixed(3),
           '-map', '0:v:0?', '-map', '0:a:0?', '-c:v', 'copy'
         ];
-        if (useVolumeEnvelope) args.push('-af', buildFastVolumeFilter(start, end));
-        args.push('-c:a', isMp4 ? 'aac' : 'libopus', '-b:a', '128k', '-avoid_negative_ts', 'make_zero', outputName);
+        if (useVolumeEnvelope && volumeEnvelopePoints.some(point => point.gain !== 100)) {
+          args.push('-af', buildFastVolumeFilter(start, end), '-c:a', isMp4 ? 'aac' : 'libopus', '-b:a', '128k');
+        } else {
+          args.push('-c:a', 'copy');
+        }
+        args.push('-avoid_negative_ts', 'make_zero', outputName);
         const exitCode = await ffmpeg.exec(args);
         if (exitCode !== 0) throw new Error(`快速輸出失敗（代碼 ${exitCode}）。`);
         const data = await ffmpeg.readFile(outputName);
@@ -3548,44 +3641,67 @@
 
     async function renderEditedClip(start, end, label, useVolumeEnvelope = false) {
       if (!playbackVideo.captureStream) throw new Error('此瀏覽器不支援影片重新輸出。請使用最新版 Chrome 或 Edge。');
-      await seekPlayback(start);
-      const sourceStream = playbackVideo.captureStream();
-      const outputTracks = [...sourceStream.getVideoTracks()];
-      let volumeContext = null;
-      let gainNode = null;
-      if (sourceStream.getAudioTracks().length) {
-        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-        volumeContext = new AudioContextClass();
-        if (volumeContext.state === 'suspended') await volumeContext.resume();
-        const audioSource = volumeContext.createMediaStreamSource(new MediaStream(sourceStream.getAudioTracks()));
-        gainNode = volumeContext.createGain();
-        const audioDestination = volumeContext.createMediaStreamDestination();
-        audioSource.connect(gainNode).connect(audioDestination);
-        outputTracks.push(...audioDestination.stream.getAudioTracks());
+      const plan = exportPlan();
+      const sourceIsMp4 = /mp4|quicktime|m4v/i.test(editorSourceMimeType);
+      const preferred = sourceIsMp4 ? ['video/mp4', 'video/webm'] : ['video/webm', 'video/mp4'];
+      const mimeType = preferred.find(type => MediaRecorder.isTypeSupported(type));
+      if (!mimeType) throw new Error('瀏覽器無法編碼 MP4 或 WebM。');
+      const previousRate = playbackVideo.playbackRate;
+      const previousControls = playbackVideo.controls;
+      playbackVideo.controls = false;
+      playbackVideo.playbackRate = 1;
+      let sourceStream, volumeContext, recorder, audioDestination, timer;
+      try {
+        await seekPlayback(start);
+        sourceStream = playbackVideo.captureStream();
+        const outputTracks = [...sourceStream.getVideoTracks()];
+        if (!outputTracks.length) throw new Error('讀不到影像軌，請等待影片載入完成再試。');
+        let gainNode;
+        if (sourceStream.getAudioTracks().length) {
+          volumeContext = new (window.AudioContext || window.webkitAudioContext)();
+          if (volumeContext.state === 'suspended') await volumeContext.resume();
+          const audioSource = volumeContext.createMediaStreamSource(new MediaStream(sourceStream.getAudioTracks()));
+          gainNode = volumeContext.createGain();
+          audioDestination = volumeContext.createMediaStreamDestination();
+          audioSource.connect(gainNode).connect(audioDestination);
+          outputTracks.push(...audioDestination.stream.getAudioTracks());
+        }
+        recorder = new MediaRecorder(new MediaStream(outputTracks), {
+          mimeType, videoBitsPerSecond: plan.video, audioBitsPerSecond: 128000
+        });
+        const chunks = [];
+        if (gainNode && useVolumeEnvelope) scheduleVolumeEnvelope(gainNode.gain, start, end, volumeContext.currentTime);
+        const blob = await new Promise((resolve, reject) => {
+          recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+          recorder.onerror = () => reject(new Error('影片輸出失敗，請嘗試其他畫質設定。'));
+          recorder.onstop = () => chunks.length ? resolve(new Blob(chunks, { type: mimeType })) : reject(new Error('未產生影片資料。'));
+          let lastPosition = start, lastProgress = performance.now();
+          recorder.start(250);
+          playbackVideo.play().catch(reject);
+          timer = setInterval(() => {
+            if (recorder.state === 'inactive') return;
+            if (playbackVideo.error) reject(new Error('讀取來源影片失敗。'));
+            else if (playbackVideo.ended || playbackVideo.currentTime >= end) recorder.stop();
+            else if (playbackVideo.paused) reject(new Error('影片播放中斷，請重新輸出。'));
+            else if (playbackVideo.currentTime !== lastPosition) {
+              lastPosition = playbackVideo.currentTime;
+              lastProgress = performance.now();
+            } else if (performance.now() - lastProgress > 30000) {
+              reject(new Error('影片播放停滯，請確認來源影片可以正常播放。'));
+            }
+          }, 40);
+        });
+        return { blob, extension: mimeType.includes('mp4') ? 'mp4' : 'webm', label };
+      } finally {
+        clearInterval(timer);
+        if (recorder && recorder.state !== 'inactive') recorder.stop();
+        playbackVideo.pause();
+        playbackVideo.playbackRate = previousRate;
+        playbackVideo.controls = previousControls;
+        sourceStream?.getTracks().forEach(track => track.stop());
+        audioDestination?.stream.getTracks().forEach(track => track.stop());
+        if (volumeContext && volumeContext.state !== 'closed') await volumeContext.close();
       }
-      const stream = new MediaStream(outputTracks);
-      const mimeType = MediaRecorder.isTypeSupported(recordingMimeType) ? recordingMimeType : 'video/webm';
-      const chunks = [];
-      const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 6000000, audioBitsPerSecond: 128000 });
-      const result = new Promise((resolve, reject) => {
-        recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
-        recorder.onerror = () => reject(new Error('影片輸出失敗。'));
-        recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
-      });
-      await playbackVideo.play();
-      if (gainNode) {
-        if (useVolumeEnvelope) scheduleVolumeEnvelope(gainNode.gain, start, end, volumeContext.currentTime);
-        else gainNode.gain.setValueAtTime(1, volumeContext.currentTime);
-      }
-      recorder.start(250);
-      await new Promise(resolve => setTimeout(resolve, Math.max(100, (end - start) * 1000)));
-      if (recorder.state !== 'inactive') recorder.stop();
-      const blob = await result;
-      playbackVideo.pause();
-      stream.getTracks().forEach(track => track.stop());
-      sourceStream.getTracks().forEach(track => track.stop());
-      if (volumeContext && volumeContext.state !== 'closed') await volumeContext.close();
-      return { blob, extension: mimeType.includes('mp4') ? 'mp4' : 'webm', label };
     }
 
     function addEditorDownload(result) {
@@ -3604,7 +3720,7 @@
       link.href = url;
       link.download = `${getRecordingBaseName()}_${result.label}.${result.extension}`;
       link.className = 'px-3 py-2 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-800 text-xs';
-      link.textContent = `下載${result.label}`;
+      link.textContent = `下載${result.label}（${formatFileSize(result.blob.size)}）`;
       link.addEventListener('click', async event => {
         if (!window.showSaveFilePicker) return;
         event.preventDefault();
@@ -3621,13 +3737,14 @@
         await seekPlayback(start);
         await playbackVideo.play();
         editorStatus.textContent = `正在預覽 ${start.toFixed(1)}～${end.toFixed(1)} 秒`;
-        setTimeout(() => playbackVideo.pause(), (end - start) * 1000);
+        setTimeout(() => { if (desktopRecorder || !editorExportBusy) playbackVideo.pause(); }, (end - start) * 1000);
       } catch (error) { editorStatus.textContent = error.message; }
     });
     [editStartInput, editEndInput].forEach(input => input.addEventListener('input', updateTimelineSelection));
     [editStartInput, editEndInput, splitTimeInput].forEach(input => input.addEventListener('blur', () => {
       const seconds = parseEditorTime(input.value);
       if (Number.isFinite(seconds)) input.value = formatEditorTime(seconds);
+      updateExportInfo();
     }));
     function setupTimelineHandle(handle, edge) {
       handle.addEventListener('click', event => event.stopPropagation());
@@ -3691,6 +3808,7 @@
     splitAtPlayheadBtn.addEventListener('click', () => {
       if (!editorVideoDuration) return;
       splitTimeInput.value = formatEditorTime(Math.max(0.1, Math.min(editorVideoDuration - 0.1, playbackVideo.currentTime)));
+      if (!desktopRecorder) updateExportInfo();
       splitVideoBtn.click();
     });
     let editorDisabledStates = [];
