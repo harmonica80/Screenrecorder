@@ -811,6 +811,42 @@
     </div>
   </footer>
 
+  <script>
+    if (!window.desktopRecorderBridge?.isDesktop) {
+      const codec = document.getElementById('encodingPresetSelect');
+      const names = { auto: '自動選擇（優先省電編碼）', h264: 'H.264 + AAC／MP4', vp9: 'VP9 + Opus／WebM', av1: 'AV1 + Opus／WebM', high: 'VP9 優先（相容舊設定）' };
+      for (const option of codec.options) option.textContent = names[option.value];
+      codec.querySelector('[value="high"]').hidden = true;
+      document.getElementById('encodingStatus').insertAdjacentHTML('beforebegin', `
+        <div id="webQuality" class="mt-2 space-y-3 text-sm text-slate-700">
+          <label class="block">螢幕錄影畫質
+            <select id="webMode" class="mt-1 w-full bg-white border border-slate-200 rounded-lg p-2">
+              <option value="small">節省空間 · 30 fps · 3 Mbps</option>
+              <option value="standard">標準畫質 · 30 fps · 6 Mbps</option>
+              <option value="high" selected>高畫質 · 30 fps · 12 Mbps</option>
+              <option value="motion">高動態畫質 · 30 fps · 20 Mbps</option>
+              <option value="smooth">極致流暢 · 60 fps · 30 Mbps</option>
+              <option value="custom">自訂幀率與位元率</option>
+            </select>
+          </label>
+          <div id="webCustom" hidden>
+            <div class="flex gap-2">
+              <label style="flex:1">幀率（fps）
+                <select id="webFps" class="w-full bg-white border rounded-lg p-2">
+                  <option>15</option><option>24</option><option selected>30</option><option>60</option>
+                </select>
+              </label>
+              <label style="flex:1">位元率（Mbps）
+                <input id="webRate" type="number" min="1" max="50" step="1" value="12" class="w-full bg-white border rounded-lg p-2">
+              </label>
+            </div>
+          </div>
+          <p id="webEstimate" class="text-xs text-slate-600"></p>
+          <p id="webPath" class="text-xs text-slate-600"></p>
+          <p id="webStats" class="text-xs font-medium text-indigo-700"></p>
+        </div>`);
+    }
+  </script>
   <script src="assets/recording-preferences.js"></script>
   <script src="assets/editor-export.js"></script>
   <script src="assets/region-picker.js"></script>
@@ -1196,6 +1232,100 @@
       }
       const mimeType = preset.types.find(type => MediaRecorder.isTypeSupported(type)) || 'video/webm';
       return { ...preset, mimeType, usedFallback: !preset.types.slice(0, 1).includes(mimeType) };
+    }
+
+    const webControl = id => document.getElementById(id);
+    const webModes = { small: [30, 3], standard: [30, 6], high: [30, 12], motion: [30, 20], smooth: [60, 30] };
+    let webSession = null;
+    let statsTimer = null;
+    let compositeFrames = 0;
+
+    function webProfile() {
+      const [fps, mbps] = webModes[webControl('webMode').value] ||
+        [Number(webControl('webFps').value), Math.min(50, Math.max(1, Math.round(Number(webControl('webRate').value) || 12)))];
+      const direct = !cameraToggle.checked && !watermarkToggle.checked && displaySurfaceMode.value !== 'region' && !recordingRegion;
+      return { fps, mbps, direct };
+    }
+
+    function refreshWebProfile() {
+      const p = webSession || webProfile();
+      webControl('webCustom').hidden = webControl('webMode').value !== 'custom';
+      webControl('webEstimate').textContent = `原始解析度 · 目標 ${p.fps} fps · ${p.mbps} Mbps · 約 ${Math.round(p.mbps * 7.5)} MB／分鐘（不含音訊）`;
+      webControl('webPath').textContent = p.direct
+        ? '原始影像直錄 · 錄影期間無法加入攝影機或浮水印'
+        : '畫面合成 · 關閉攝影機與浮水印並使用完整畫面即可直錄';
+    }
+
+    if (!desktopRecorder) {
+      const rate = webControl('webRate');
+      rate.addEventListener('change', () => {
+        rate.value = Math.min(50, Math.max(1, Math.round(Number(rate.value) || 12)));
+      });
+      for (const el of [webControl('webMode'), webControl('webFps'), rate, cameraToggle, watermarkToggle, displaySurfaceMode]) {
+        el.addEventListener('change', refreshWebProfile);
+      }
+      rate.addEventListener('input', refreshWebProfile);
+      refreshWebProfile();
+    }
+
+    function lockWebSettings(locked) {
+      for (const el of [encodingPresetSelect, displaySurfaceMode, ...webControl('webQuality').querySelectorAll('input,select')]) el.disabled = locked;
+      if (webSession?.direct) cameraToggle.disabled = watermarkToggle.disabled = locked;
+    }
+
+    async function chooseWebEncoding(track, profile, base, hasAudio) {
+      const { width, height } = track.getSettings();
+      const bitRate = profile.mbps * 1000000;
+      const level = width * height <= 1280 * 720 && profile.fps <= 30 && profile.mbps <= 14 ? '1F' :
+        Math.ceil(width / 16) * Math.ceil(height / 16) <= 8704 && profile.mbps <= 50 ? '2A' : '34';
+      const avc = 'video/mp4;codecs=avc1.42E0' + level;
+      const candidates = [
+        [hasAudio ? avc + ',mp4a.40.2' : avc, avc],
+        ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp9'],
+        ['video/webm;codecs=av01,opus', 'video/webm;codecs=av01.0.12M.08']
+      ];
+      const auto = encodingPresetSelect.value === 'auto';
+      if (!auto) {
+        const mimeType = encodingPresetSelect.value === 'h264'
+          ? [candidates[0][0], 'video/mp4'].find(type => MediaRecorder.isTypeSupported(type)) || base.mimeType : base.mimeType;
+        candidates.splice(0, candidates.length, [mimeType, mimeType.split(',')[0]]);
+      }
+      const supported = candidates.filter(([mime]) => MediaRecorder.isTypeSupported(mime));
+      const probe = async ([mimeType, contentType]) => {
+        const result = { mimeType, bitRate, hint: '硬體加速狀態未知' };
+        try {
+          const config = { type: 'record', video: { contentType, width, height, bitrate: bitRate, framerate: profile.fps } };
+          if (hasAudio) config.audio = { contentType: mimeType.startsWith('video/mp4') ? 'audio/mp4;codecs=mp4a.40.2' : 'audio/webm;codecs=opus', channels: '2', bitrate: 128000, samplerate: 48000 };
+          const info = await navigator.mediaCapabilities.encodingInfo(config);
+          if (info.supported) {
+            result.score = (info.smooth ? 2 : 0) + (info.powerEfficient ? 1 : 0);
+            result.hint = info.powerEfficient ? '瀏覽器預估可省電編碼' : '瀏覽器未回報省電編碼';
+          }
+        } catch { /* Some browsers only implement decodingInfo. */ }
+        return result;
+      };
+      const results = await Promise.race([Promise.all(supported.map(probe)), new Promise(resolve => setTimeout(() => resolve([]), 700))]);
+      return results.sort((a, b) => (b.score || 0) - (a.score || 0))[0] ||
+        { mimeType: supported[0]?.[0] || base.mimeType, bitRate, hint: '硬體加速狀態未知' };
+    }
+
+    function startWebStats(track) {
+      const status = webControl('webStats');
+      const frames = () => webSession.direct ? previewVideo.getVideoPlaybackQuality?.().totalVideoFrames : compositeFrames;
+      let last = frames(), then = performance.now();
+      function update() {
+        const now = performance.now(), current = frames();
+        const fps = (current - last) * 1000 / (now - then);
+        const { width, height } = track.getSettings();
+        const measure = webSession.direct ? '預覽' : '合成';
+        const reading = document.hidden && webSession.direct ? '背景預覽暫停量測' :
+          Number.isFinite(fps) && fps >= 0 && now - then > 500 ? `${measure}約 ${Math.round(fps)} fps` : '量測中';
+        status.textContent = `${width || previewVideo.videoWidth} × ${height || previewVideo.videoHeight} · ${isPaused ? '已暫停' : reading}`;
+        last = current;
+        then = now;
+      }
+      update();
+      statsTimer = setInterval(update, 1000);
     }
 
     function shortcutFromEvent(event) {
@@ -2186,10 +2316,15 @@
       if (!isRecording) return;
 
       const frameTime = performance.now();
-      if (!forceNextCompositeFrame && frameTime - lastCompositeFrameAt < COMPOSITE_FRAME_INTERVAL) {
-        return;
-      }
-      lastCompositeFrameAt = frameTime;
+      const interval = webSession ? 1000 / webSession.fps : COMPOSITE_FRAME_INTERVAL;
+      const elapsed = frameTime - lastCompositeFrameAt;
+      if (!forceNextCompositeFrame && elapsed < interval - (webSession ? 0.5 : 0)) return;
+      // Preserve fractional time across animation ticks, without bursts after long stalls.
+      lastCompositeFrameAt = webSession && !forceNextCompositeFrame && elapsed < 2 * interval
+        ? lastCompositeFrameAt + interval : frameTime;
+
+
+
       forceNextCompositeFrame = false;
 
       // 以螢幕畫面作為基準解析度
@@ -2299,6 +2434,7 @@
           }
         }
         drawWatermark();
+        if (webSession) compositeFrames++;
         if (canvasVideoTrack?.requestFrame) canvasVideoTrack.requestFrame();
       }
     }
@@ -2332,14 +2468,14 @@
       drawCompositeFrame();
 
       if (document.hidden) {
-        backgroundCompositeTimer = setInterval(drawCompositeFrame, COMPOSITE_FRAME_INTERVAL);
+        backgroundCompositeTimer = setInterval(drawCompositeFrame, webSession ? Math.ceil(1000 / webSession.fps) : COMPOSITE_FRAME_INTERVAL);
       } else {
         animationFrameId = requestAnimationFrame(drawCanvasLoop);
       }
     }
 
     document.addEventListener('visibilitychange', () => {
-      if (isRecording) startCompositeScheduler();
+      if (isRecording && !webSession?.direct && (desktopRecorder || canvasVideoTrack)) startCompositeScheduler();
     });
 
     // 啟動錄製流程
@@ -2357,12 +2493,17 @@
         videoArea.style.aspectRatio = '';
         isRecording = true; // 讓畫布在倒數期間先顯示即時預覽
         setUIState('preparing');
+        if (!desktopRecorder) {
+          webSession = webProfile();
+          lockWebSettings(true);
+          refreshWebProfile();
+        }
 
         // 1. 獲取螢幕畫面 (依據下拉選單偏好設定)
         const displayMediaOptions = {
           video: {
             displaySurface: displaySurfaceMode.value === 'region' ? 'monitor' : displaySurfaceMode.value,
-            frameRate: { ideal: 30, max: 30 },
+            frameRate: { ideal: webSession?.fps || 30, max: webSession?.fps || 30 },
             cursor: 'always'
           },
           audio: sysAudioToggle.checked
@@ -2440,15 +2581,16 @@
           }
         });
 
-        lastCompositeFrameAt = 0;
-        forceNextCompositeFrame = true;
-        startCompositeScheduler(); // 啟動畫布渲染
-
-        // 從畫布抓取影像軌 (30 FPS)
-        const canvasStream = canvas.captureStream(30);
-        const videoTrack = canvasStream.getVideoTracks()[0];
-        canvasVideoTrack = videoTrack;
-        if (canvasVideoTrack.requestFrame) canvasVideoTrack.requestFrame();
+        let videoTrack = screenStream.getVideoTracks()[0];
+        if (!webSession?.direct) {
+          lastCompositeFrameAt = 0;
+          forceNextCompositeFrame = true;
+          startCompositeScheduler();
+          const canvasStream = canvas.captureStream(webSession?.fps || 30);
+          videoTrack = canvasStream.getVideoTracks()[0];
+          canvasVideoTrack = videoTrack;
+          if (canvasVideoTrack.requestFrame) canvasVideoTrack.requestFrame();
+        }
 
         // 合併影像與音訊軌
         const tracksToRecord = [videoTrack];
@@ -2458,9 +2600,16 @@
         mixedStream = new MediaStream(tracksToRecord);
 
         // 6. 依使用者選擇與瀏覽器能力設定編碼
-        const encoding = selectRecordingEncoding();
+        let encoding = selectRecordingEncoding();
+        if (webSession) {
+          const session = webSession;
+          encoding = await chooseWebEncoding(videoTrack, session, encoding, hasAudio);
+          if (session !== webSession || !isPreparing) return;
+        }
         recordingMimeType = encoding.mimeType;
-        encodingStatus.textContent = `實際使用：${encoding.label} · ${encoding.mimeType} · ${(encoding.bitRate / 1000000).toFixed(1)} Mbps${encoding.usedFallback ? '（瀏覽器已自動改用可用格式）' : ''}`;
+        if (desktopRecorder) encodingStatus.textContent = `實際使用：${encoding.label} · ${encoding.mimeType} · ${(encoding.bitRate / 1000000).toFixed(1)} Mbps${encoding.usedFallback ? '（瀏覽器已自動改用可用格式）' : ''}`;
+
+
 
         if (desktopRecorder) {
           const prepared = await desktopRecorder.prepareRecording(`${getRecordingBaseName()}.webm`);
@@ -2478,6 +2627,9 @@
           videoBitsPerSecond: encoding.bitRate,
           audioBitsPerSecond: 128000
         });
+        if (webSession) {
+          encodingStatus.textContent = '錄影格式 ' + mediaRecorder.mimeType + ' · ' + encoding.hint;
+        }
 
         mediaRecorder.ondataavailable = function (e) {
           if (!e.data.size) return;
@@ -2508,6 +2660,7 @@
         updateWatermarkPreview();
         mediaRecorder.start(1000);
         isPaused = false;
+        if (webSession) startWebStats(videoTrack);
 
         totalRecordedTime = 0;
         lastResumeTime = Date.now();
@@ -2540,6 +2693,13 @@
 
     // 清理所有 MediaTracks
     function stopMediaTracks() {
+      if (webSession) {
+        clearInterval(statsTimer);
+        webControl('webStats').textContent = '';
+        lockWebSettings(false);
+        webSession = null;
+        refreshWebProfile();
+      }
       stopSegmentationLoop();
       if (screenStream) screenStream.getTracks().forEach(t => t.stop());
       if (cameraStream) cameraStream.getTracks().forEach(t => t.stop());
