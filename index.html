@@ -813,6 +813,23 @@
 
   <script>
     if (!window.desktopRecorderBridge?.isDesktop) {
+      // Set the web default before recording-preferences snapshots and restores user choices.
+      const watermark = document.getElementById('watermarkToggle');
+      watermark.defaultChecked = watermark.checked = false;
+      const header = watermark.closest('label');
+      header.querySelector('.text-slate-500').textContent = '預設關閉，可加入日期時間、文字或圖片';
+      // The panel keeps its first child visible even when collapsed.
+      const summary = document.createElement('div');
+      header.before(summary);
+      summary.append(header);
+      const note = document.createElement('p');
+      note.id = 'webWatermarkNote';
+      note.className = 'mt-2 text-xs text-slate-600';
+      note.style.lineHeight = '1.65';
+      note.textContent = '開啟後，浮水印會直接錄進影片。逐格合成會增加電腦負擔，快速移動的畫面可能較不流暢。同時關閉浮水印與攝影機，即可使用原始影像直錄。';
+      summary.append(note);
+      watermark.setAttribute('aria-describedby', note.id);
+
       const codec = document.getElementById('encodingPresetSelect');
       const names = { auto: '自動選擇（優先省電編碼）', h264: 'H.264 + AAC／MP4', vp9: 'VP9 + Opus／WebM', av1: 'AV1 + Opus／WebM', high: 'VP9 優先（相容舊設定）' };
       for (const option of codec.options) option.textContent = names[option.value];
