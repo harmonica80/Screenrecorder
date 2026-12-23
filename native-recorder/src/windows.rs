@@ -1,3 +1,4 @@
+use crate::overlay::{Camera, Mark, Rect, Sprite, paint_camera};
 use crate::timeline::Timeline;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde::Deserialize;
@@ -5,7 +6,7 @@ use serde_json::json;
 use std::os::windows::process::CommandExt;
 use std::{
     fs::{self, File},
-    io::{self, BufRead, BufWriter, Write},
+    io::{self, BufRead, BufWriter, Read, Write},
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex, mpsc},
@@ -24,11 +25,21 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 type Result<T> = std::result::Result<T, Error>;
 type Clock = Arc<Mutex<Timeline>>;
 type Failure = Arc<Mutex<Option<String>>>;
-const FPS: u64 = 30;
+fn default_fps() -> u64 {
+    30
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Config {
+    #[serde(default = "default_fps")]
+    fps: u64,
+    #[serde(default)]
+    mbps: Option<u32>,
+    #[serde(default)]
+    camera: Option<Camera>,
+    #[serde(default)]
+    watermark: Option<Mark>,
     source: String,
     output: PathBuf,
     ffmpeg: PathBuf,
@@ -68,6 +79,7 @@ struct Pixels {
 }
 #[derive(Clone)]
 struct CaptureFlags {
+    interval: Duration,
     latest: Arc<Mutex<Option<Pixels>>>,
     clock: Clock,
     failure: Failure,
@@ -95,7 +107,7 @@ impl GraphicsCaptureApiHandler for Capture {
             control.stop();
             return Ok(());
         }
-        if clock.paused() || self.last.elapsed() < Duration::from_millis(30) {
+        if clock.paused() || self.last.elapsed() < self.flags.interval {
             return Ok(());
         }
         drop(clock);
@@ -293,7 +305,7 @@ fn audio(
     });
     Ok(AudioCapture { stream, writer })
 }
-fn encoder(config: &Config) -> String {
+fn encoder(config: &Config, width: u32, height: u32) -> String {
     let hevc = config.codec == "h265";
     if !config.software {
         let names = if hevc {
@@ -308,7 +320,7 @@ fn encoder(config: &Config) -> String {
                     "-f",
                     "lavfi",
                     "-i",
-                    "color=size=128x128:rate=30",
+                    &format!("color=size={width}x{height}:rate={}", config.fps),
                     "-frames:v",
                     "2",
                     "-c:v",
@@ -337,7 +349,80 @@ impl Drop for EncoderProcess {
         let _ = self.0.wait();
     }
 }
-fn record(config: Config) -> Result<()> {
+// DirectShow runs in a dedicated process. Drain continuously, even while paused,
+// and retain only the latest frame so stale camera frames cannot accumulate.
+struct CameraFeed {
+    _process: EncoderProcess,
+    latest: Arc<Mutex<Option<(Instant, Arc<Vec<u8>>)>>>,
+    rect: Rect,
+    shape: String,
+    decoration: Option<Sprite>,
+}
+impl CameraFeed {
+    fn open(
+        config: &Config,
+        camera: Camera,
+        width: usize,
+        height: usize,
+        work: &std::path::Path,
+    ) -> Result<Self> {
+        let rect = camera.rect(width, height);
+        let decoration = camera.decoration.map(|t| t.sprite(rect)).transpose()?;
+        let size = rect.w * rect.h * 4;
+        let mut process=EncoderProcess(command(config)
+            .args(["-f","dshow","-rtbufsize","32M","-i",&format!("video={}",camera.device),
+                "-an","-vf",&format!("fps=30,scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},format=bgra",rect.w,rect.h,rect.w,rect.h),
+                "-threads","1","-f","rawvideo","pipe:1"])
+            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(File::create(work.join("camera.log"))?).spawn()?);
+        let mut pipe = process.0.stdout.take().ok_or("無法開啟攝影機管線")?;
+        let latest = Arc::new(Mutex::new(None));
+        let slot = latest.clone();
+        thread::spawn(move || {
+            loop {
+                let mut bytes = vec![0; size];
+                if pipe.read_exact(&mut bytes).is_err() {
+                    break;
+                }
+                *slot.lock().unwrap() = Some((Instant::now(), Arc::new(bytes)));
+            }
+        });
+        let started = Instant::now();
+        while latest.lock().unwrap().is_none() {
+            if process.0.try_wait()?.is_some() || started.elapsed() > Duration::from_secs(10) {
+                return Err(
+                    "原生攝影機無法啟動，請確認裝置權限、關閉佔用攝影機的程式或改用相容模式。"
+                        .into(),
+                );
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        Ok(Self {
+            _process: process,
+            latest,
+            rect,
+            shape: camera.shape,
+            decoration,
+        })
+    }
+    fn paint(&self, output: &mut [u8], width: usize) -> bool {
+        let Some((at, bytes)) = self.latest.lock().unwrap().clone() else {
+            return false;
+        };
+        if at.elapsed() > Duration::from_secs(4) {
+            return false;
+        }
+        paint_camera(output, width, &bytes, self.rect, &self.shape);
+        if let Some(sprite) = &self.decoration {
+            sprite.paint(output, width);
+        }
+        true
+    }
+}
+fn record(mut config: Config) -> Result<()> {
+    let fps = config.fps;
+    if ![15, 24, 30, 60].contains(&fps) || config.mbps.is_some_and(|r| !(1..=50).contains(&r)) {
+        return Err("不支援的幀率或位元率".into());
+    }
     if !["mp4", "mkv"].contains(&config.format.as_str())
         || !["auto", "h264", "h265"].contains(&config.codec.as_str())
     {
@@ -359,6 +444,7 @@ fn record(config: Config) -> Result<()> {
     let failure: Failure = Arc::new(Mutex::new(None));
     let latest = Arc::new(Mutex::new(None));
     let flags = CaptureFlags {
+        interval: Duration::from_secs_f64(0.8 / fps as f64),
         latest: latest.clone(),
         clock: clock.clone(),
         failure: failure.clone(),
@@ -423,7 +509,18 @@ fn record(config: Config) -> Result<()> {
     if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 40_000_000 {
         return Err("畫面尺寸不支援".into());
     }
-    let selected_encoder = encoder(&config);
+    let selected_encoder = encoder(&config, width, height);
+    let mut watermark = config
+        .watermark
+        .take()
+        .map(|m| m.prepare(width as usize, height as usize))
+        .transpose()?;
+    let camera = config
+        .camera
+        .take()
+        .map(|c| CameraFeed::open(&config, c, width as usize, height as usize, &work))
+        .transpose()?;
+    let mbps = config.mbps;
     let temp_video = work.join("video.mkv");
     let log = File::create(work.join("encoder.log"))?;
     let mut cmd = command(&config);
@@ -435,7 +532,7 @@ fn record(config: Config) -> Result<()> {
         "-video_size",
         &format!("{width}x{height}"),
         "-framerate",
-        "30",
+        &fps.to_string(),
         "-i",
         "pipe:0",
         "-an",
@@ -447,7 +544,12 @@ fn record(config: Config) -> Result<()> {
         "small" => 28,
         _ => 23,
     };
-    if selected_encoder.starts_with("libx") {
+    if let Some(rate) = mbps {
+        if selected_encoder.starts_with("libx") {
+            cmd.args(["-preset", "veryfast"]);
+        }
+        cmd.args(["-b:v", &format!("{rate}M")]);
+    } else if selected_encoder.starts_with("libx") {
         cmd.args([
             "-preset",
             "veryfast",
@@ -470,7 +572,7 @@ fn record(config: Config) -> Result<()> {
             "-pix_fmt",
             "yuv420p",
             "-g",
-            "60",
+            &(fps * 2).to_string(),
             "-cluster_time_limit",
             "1000",
             "-f",
@@ -503,12 +605,12 @@ fn record(config: Config) -> Result<()> {
             if writer_failure.lock().unwrap().is_some() {
                 break;
             }
-            let target = (elapsed.as_secs_f64() * FPS as f64).floor() as u64;
+            let target = (elapsed.as_secs_f64() * fps as f64).floor() as u64;
             if paused || count > target {
                 thread::sleep(Duration::from_millis(2));
                 continue;
             }
-            if target.saturating_sub(count) > FPS * 2 {
+            if target.saturating_sub(count) > fps * 2 {
                 fail(
                     &writer_failure,
                     "編碼速度持續落後，已停止錄影。請降低解析度或選用硬體編碼。",
@@ -517,25 +619,44 @@ fn record(config: Config) -> Result<()> {
             }
             let pixels = latest.lock().unwrap().clone();
             if let Some(p) = pixels {
-                output.fill(0);
-                let row = p.width.min(width) as usize * 4;
-                for y in 0..p.height.min(height) as usize {
-                    output[y * width as usize * 4..y * width as usize * 4 + row].copy_from_slice(
-                        &p.bytes[y * p.width as usize * 4..y * p.width as usize * 4 + row],
-                    );
+                let direct = camera.is_none()
+                    && watermark.is_none()
+                    && p.width == width
+                    && p.height == height;
+                if !direct {
+                    if p.width < width || p.height < height {
+                        output.fill(0);
+                    }
+                    let row = p.width.min(width) as usize * 4;
+                    for y in 0..p.height.min(height) as usize {
+                        output[y * width as usize * 4..y * width as usize * 4 + row]
+                            .copy_from_slice(
+                                &p.bytes[y * p.width as usize * 4..y * p.width as usize * 4 + row],
+                            );
+                    }
+                    if camera
+                        .as_ref()
+                        .is_some_and(|c| !c.paint(&mut output, width as usize))
+                    {
+                        fail(&writer_failure, "攝影機停止傳送畫面，已停止錄影。");
+                        break;
+                    }
+                    if let Some(mark) = &mut watermark {
+                        mark.paint(&mut output, width as usize);
+                    }
                 }
-                if let Err(e) = stdin.write_all(&output) {
+                if let Err(e) = stdin.write_all(if direct { p.bytes.as_slice() } else { &output }) {
                     fail(&writer_failure, format!("影片編碼失敗：{e}"));
                     return Err(e.into());
                 }
                 count += 1;
                 if count == 1 {
                     emit(
-                        json!({"event":"ready","encoder":selected_encoder,"width":width,"height":height,"fps":FPS}),
+                        json!({"event":"ready","encoder":selected_encoder,"width":width,"height":height,"fps":fps,"mbps":mbps,"camera":camera.is_some(),"watermark":watermark.is_some()}),
                     );
                 }
-                if count % FPS == 0 {
-                    emit(json!({"event":"progress","seconds":count as f64/FPS as f64}));
+                if count % fps == 0 {
+                    emit(json!({"event":"progress","seconds":count as f64/fps as f64}));
                 }
             }
         }
@@ -599,7 +720,7 @@ fn record(config: Config) -> Result<()> {
     if !status.success() || frames == 0 {
         return Err(format!("編碼失敗，記錄與暫存檔位於 {}", work.display()).into());
     }
-    let duration = frames as f64 / FPS as f64;
+    let duration = frames as f64 / fps as f64;
     emit(json!({"event":"finalizing"}));
     // Persist enough metadata to recover a recording after an interrupted mux.
     fs::write(

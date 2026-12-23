@@ -1,3 +1,4 @@
+mod overlay;
 mod timeline;
 #[cfg(windows)]
 mod windows;
