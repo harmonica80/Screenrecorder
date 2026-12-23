@@ -4,11 +4,56 @@ const fs = require('node:fs/promises');
 const { promisify } = require('node:util');
 const exec = promisify(execFile);
 
+function validateLayer(layer) {
+  if (!layer || !Number.isInteger(layer.w) || !Number.isInteger(layer.h) ||
+      layer.w < 1 || layer.w > 4096 || layer.h < 1 || layer.h > 2048 ||
+      layer.w * layer.h > 2097152 || typeof layer.hex !== 'string' ||
+      layer.hex.length !== layer.w * layer.h * 8 || /[^0-9a-f]/i.test(layer.hex)) throw new Error('圖層格式或大小無效。');
+  return { w:layer.w, h:layer.h, hex:layer.hex };
+}
+function fraction(value, max = 1, min = 0) {
+  if (!Number.isFinite(value) || value < min || value > max) throw new Error('圖層位置或比例無效。');
+  return value;
+}
+function validateScene({fps = 30, mbps = null, camera, watermark}) {
+  if (![15,24,30,60].includes(fps) || (mbps !== null && (!Number.isInteger(mbps) || mbps < 1 || mbps > 50)))
+    throw new Error('請選擇支援的幀率及 1～50 Mbps 位元率。');
+  const scene = {fps, mbps};
+  if (camera) {
+    if (typeof camera.device !== 'string' || !camera.device.trim() || camera.device.length > 512 || /[:\r\n\0]/.test(camera.device)) throw new Error('請選擇有效的 Windows 攝影機。');
+    scene.camera = { device:camera.device, x:fraction(camera.x), y:fraction(camera.y),
+      width:fraction(camera.width,1,0.001), aspect:fraction(camera.aspect,5,0.2),
+      shape:['rounded','circle','square'].includes(camera.shape) ? camera.shape : 'square',
+      decoration:camera.decoration ? validateLayer(camera.decoration) : null };
+  }
+  if (watermark) scene.watermark = {
+    texture:validateLayer(watermark.texture), position:String(watermark.position).slice(0,30),
+    width:fraction(watermark.width,1,0.001), mx:fraction(watermark.mx,0.3), my:fraction(watermark.my,0.3), clock:!!watermark.clock
+  };
+  return scene;
+}
+
+// Chromium appends a USB VID:PID to some labels. Never pick another camera
+// silently if DirectShow cannot match the preview unambiguously.
+function matchCamera(label, listing) {
+  const norm = name => name.replace(/\s*\([a-f\d]{4}:[a-f\d]{4}\)$/i,'').trim().toLowerCase();
+  const devices = [...listing.matchAll(/"([^"\r\n]+)"\s+\(video\)/g)].map(m=>m[1]);
+  const matches = devices.filter(device=>norm(device)===norm(label));
+  if (matches.length!==1) throw new Error('找不到唯一對應的 Windows 攝影機，請重新選擇裝置或使用相容模式。');
+  return matches[0];
+}
+async function resolveCamera(ffmpeg, label) {
+  const args = ['-hide_banner','-list_devices','true','-f','dshow','-i','dummy'];
+  const result = await exec(ffmpeg,args,{windowsHide:true,timeout:8000}).catch(err=>err);
+  return matchCamera(label,result.stderr || '');
+}
+
 function validateRustOptions(options) {
   if (!['mp4', 'mkv'].includes(options.format)) throw new Error('Rust 原生模式目前支援 MP4／MKV。');
   if (!['auto', 'h264', 'h265'].includes(options.codec || 'auto')) throw new Error('原生影片編碼無效。');
   if (!/^(monitor|window):[1-9]\d*$/.test(options.source || '')) throw new Error('請重新選擇原生錄影來源。');
   return {
+    ...validateScene(options),
     source: options.source, format: options.format, codec: options.codec || 'auto',
     quality: ['high', 'small'].includes(options.quality) ? options.quality : 'balanced',
     systemAudio: !!options.systemAudio, microphone: !!options.microphone,
@@ -100,4 +145,4 @@ function createRustRecording(binary, ffmpeg, filePath, options, onEvent = () => 
     get result() { return finished; }
   };
 }
-module.exports = { validateRustOptions, listRustSources, createRustRecording };
+module.exports = { matchCamera, resolveCamera, validateRustOptions, listRustSources, createRustRecording };

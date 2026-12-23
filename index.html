@@ -329,7 +329,20 @@
           <label style="display:block;margin-bottom:8px">錄影核心 <select id="recordingEngine"><option value="browser">原有相容模式</option><option value="rust">Rust 原生核心（實驗版）</option></select></label>
           <div id="rustEngineSettings" hidden style="margin:8px 0;padding:8px;background:#fff;border-radius:6px">
             <label>編碼加速 <select id="rustEncoderMode"><option value="auto">自動偵測硬體編碼，無可用裝置時使用 CPU</option><option value="software">CPU 軟體編碼</option></select></label>
-            <p style="font-size:12px;margin-top:6px">原生模式：螢幕／視窗、MP4／MKV、30 FPS、系統音訊與 Windows 預設麥克風。請關閉內建攝影機與浮水印，並選用即時儲存；框選範圍與 WebM 請使用相容模式。外部攝影機視窗可隨整個螢幕錄入。為降低負擔，錄影時不顯示即時預覽。停止後會合併音訊，影片不再轉碼；暫存音訊可能額外占用約 0.7 GB／小時／立體聲來源（48 kHz）。</p>
+            <div style="display:flex;flex-wrap:wrap;gap:10px;margin:10px 0">
+              <label>螢幕幀率 <select id="nativeFps">
+                <option>15</option><option>24</option><option selected>30</option><option>60</option>
+              </select> fps</label>
+              <label>目標位元率 <select id="nativeRate">
+                <option value="auto">依輸出畫質</option>
+                <option value="3">節省空間 · 3 Mbps</option><option value="6">標準 · 6 Mbps</option>
+                <option value="12">高畫質 · 12 Mbps</option><option value="20">高動態 · 20 Mbps</option>
+                <option value="30">極致流暢 · 30 Mbps</option><option value="custom">自訂</option>
+              </select></label>
+              <label hidden id="nativeCustomRow">自訂 <input id="nativeMbps" style="width:60px" type="number" min="1" max="50" step="1" value="20"> Mbps（1～50）</label>
+            </div>
+            <p id="nativeEstimate" style="font-size:12px;color:#4338ca"></p>
+            <p style="font-size:12px;margin-top:6px">支援螢幕或視窗、即時儲存 MP4／MKV、系統音訊及預設麥克風。請在錄影前拖曳子母畫面並設定姓名牌與浮水印。錄製期間位置固定，不顯示即時預覽。攝影機以 Windows 原生裝置預設格式擷取，最高合成 30 fps。AI 背景、框選範圍與 WebM 請改用相容模式。音訊暫存每小時每個立體聲來源約需 0.7 GB。</p>
           </div>
           <label>錄影方式 <select id="advancedRecordingMode"><option value="direct">即時儲存所選格式（預設）</option><option value="post">先錄 WebM，停止後再轉檔</option></select></label><br>
           <label>錄影／輸出格式 <select id="advancedFormat"><option value="mp4">MP4</option><option value="mkv">MKV</option><option value="webm">WebM（即時錄影保留原編碼）</option></select></label>
@@ -393,7 +406,7 @@
           <label class="flex items-center justify-between gap-3 cursor-pointer">
             <span>
               <span class="block font-medium text-sm text-slate-800">影片浮水印</span>
-              <span class="block text-xs text-slate-500">預設顯示錄影日期與時間</span>
+              <span class="block text-xs text-slate-500">開啟後會合成到影片，增加運算負擔。錄製快速移動的畫面時建議關閉。</span>
             </span>
             <span class="flex items-center gap-2">
               <input id="watermarkToggle" type="checkbox" class="accent-cyan-600" checked>
@@ -496,7 +509,7 @@
               </div>
               <div>
                 <p class="font-medium text-sm text-slate-800">開啟網路攝影機</p>
-                <p class="text-xs text-slate-500">子母畫面，並可拖曳調整位置</p>
+                <p class="text-xs text-slate-500">子母畫面可拖曳定位。開啟攝影機會增加運算負擔，不使用時請關閉。</p>
                 <select id="cameraDeviceSelect" aria-label="選擇網路攝影機"
                   class="mt-2 w-full max-w-64 bg-white border border-slate-200 text-slate-700 py-1.5 px-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   onclick="event.stopPropagation()">
@@ -853,6 +866,7 @@
     </div>
   </footer>
 
+  <script>if (window.desktopRecorderBridge?.edition === "advanced") document.getElementById("watermarkToggle").defaultChecked = false;</script>
   <script src="assets/recording-preferences.js"></script>
   <script src="assets/editor-export.js"></script>
   <script src="assets/region-picker.js"></script>
@@ -1013,13 +1027,156 @@
     let rustSettingsState = null;
     function lockRustSettings(lock) {
       if (lock && !rustSettingsState) {
-        rustSettingsState = [...document.querySelectorAll('main > section input, main > section select')].map(el => [el,el.disabled]);
+        rustSettingsState = [...document.querySelectorAll('main > section input, main > section select, .camera-position-btn, #cameraVisibilityBtn')].map(el => [el,el.disabled]);
         for (const [el] of rustSettingsState) el.disabled = true;
       } else if (!lock && rustSettingsState) {
         for (const [el,disabled] of rustSettingsState) el.disabled = disabled;
         rustSettingsState = null;
       }
     }
+    const nativeRate = document.getElementById('nativeRate');
+    const nativeMbps = document.getElementById('nativeMbps');
+    const nativeFps = document.getElementById('nativeFps');
+    let nativeSummary = '';
+    function refreshNativeRate() {
+      document.getElementById('nativeCustomRow').hidden = nativeRate.value !== 'custom';
+      const mbps = Number(nativeRate.value === 'custom' ? nativeMbps.value : nativeRate.value);
+      document.getElementById('nativeEstimate').textContent = nativeRate.value === 'auto'
+        ? '由輸出畫質與編碼器決定。若要指定錄影位元率，請改選其他項目。'
+        : Number.isInteger(mbps) && mbps >= 1 && mbps <= 50
+          ? '影像約 ' + (mbps * 7.5).toFixed(1) + ' MB／分鐘。指定值優先於下方輸出畫質，實際大小依編碼結果而定。'
+          : '請輸入 1～50 之間的整數。';
+    }
+    nativeRate.addEventListener('change',refreshNativeRate);
+    nativeMbps.addEventListener('input',refreshNativeRate);
+    refreshNativeRate();
+
+    // Only rasterize small static assets at setup. No screen or camera frames
+    // are transferred through the Electron bridge during recording.
+    function nativeTexture(c) {
+      const data = c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+      const digits = Array.from({length:256},(_,i)=>i.toString(16).padStart(2,'0'));
+      let hex = '';
+      for (let i=0;i<data.length;i+=8192) hex += Array.from(data.subarray(i,i+8192), b=>digits[b]).join('');
+      return {w:c.width,h:c.height,hex};
+    }
+    function nativeWatermark() {
+      if (!watermarkToggle.checked) return null;
+      const c = document.createElement('canvas');
+      const context = c.getContext('2d');
+      const clock = watermarkTypeSelect.value === 'datetime';
+      const size = watermarkSizeSelect.value;
+      const alpha = Number(watermarkOpacity.value)/100;
+      let width;
+      if (watermarkTypeSelect.value === 'image') {
+        if (!watermarkImage.complete || !watermarkImage.naturalWidth) throw new Error('請先選擇浮水印 PNG 圖片。');
+        width = {small:.08,medium:.14,large:.22}[size];
+        const scale = Math.min(1, 1024/watermarkImage.naturalWidth, 1024/watermarkImage.naturalHeight);
+        c.width = Math.max(1,Math.round(watermarkImage.naturalWidth*scale));
+        c.height = Math.max(1,Math.round(watermarkImage.naturalHeight*scale));
+        context.globalAlpha=alpha;
+        context.drawImage(watermarkImage,0,0,c.width,c.height);
+      } else {
+        const text = clock ? '0123456789-: ' : watermarkText.value.trim();
+        if (!text) throw new Error('請輸入浮水印文字。');
+        const font = '600 48px "Microsoft JhengHei", sans-serif';
+        context.font=font;
+        const measured = clock ? 32*19 : Math.ceil(context.measureText(text).width)+12;
+        c.width = Math.min(4096,measured);
+        c.height = 72;
+        width = Math.min(.96, measured/48 * ({small:.018,medium:.026,large:.04}[size]) * 9/16);
+        context.globalAlpha=alpha;
+        context.font=font;
+        context.textBaseline='middle';
+        context.fillStyle='white';
+        context.shadowColor='rgba(0,0,0,.85)';
+        context.shadowBlur=4;
+        if (clock) {
+          context.textAlign='center';
+          [...text].forEach((ch,i)=>context.fillText(ch,i*32+16,36,28));
+        } else context.fillText(text,6,36,c.width-12);
+      }
+      const margin = el=>Math.min(.3,Math.max(0, Number(el.value)/100 || 0));
+      return {texture:nativeTexture(c),width,clock,position:watermarkPositionSelect.value,
+        mx:margin(watermarkMarginX),my:margin(watermarkMarginY)};
+    }
+    function paintNameplate(ctx,drawX,drawY,drawW,drawH,isCircle) {
+      if (nameplateToggle.checked && nameplateText.value.trim()) {
+        ctx.save();
+        const sizeScale = { small: 0.8, medium: 1, large: 1.25, xlarge: 1.5 }[nameplateSizeSelect.value];
+        const fontSize = Math.max(12, Math.round(drawW / 13 * sizeScale));
+        ctx.font = `600 ${fontSize}px sans-serif`;
+        const text = nameplateText.value.trim();
+        const padding = fontSize * 0.7;
+        const safeX = drawX + (isCircle ? drawW * 0.15 : 0);
+        const safeWidth = drawW * (isCircle ? 0.7 : 1);
+        const measuredWidth = ctx.measureText(text).width + padding * 2;
+        const labelHeight = fontSize * 2.1;
+        const style = nameplateStyleSelect.value;
+        let labelWidth = style === 'banner' ? safeWidth : Math.min(measuredWidth, safeWidth);
+        if (style === 'accent') labelWidth = safeWidth * 0.92;
+        const labelX = safeX + (safeWidth - labelWidth) / 2;
+        const labelY = drawY + drawH - labelHeight - (isCircle ? drawH * 0.08 : 0);
+        const alpha = Number(nameplateOpacity.value) / 100;
+        ctx.fillStyle = hexToRgba(nameplateColor.value, alpha);
+
+        if (style === 'pill') {
+          roundedRectPath(ctx, labelX, labelY, labelWidth, labelHeight, labelHeight / 2);
+          ctx.fill();
+        } else if (style === 'minimal') {
+          roundedRectPath(ctx, labelX, labelY, labelWidth, labelHeight, 6);
+          ctx.fill();
+        } else if (style === 'accent') {
+          roundedRectPath(ctx, labelX, labelY, labelWidth, labelHeight, 6);
+          ctx.fill();
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillRect(labelX, labelY, Math.max(4, fontSize * 0.28), labelHeight);
+        } else if (style === 'outline') {
+          roundedRectPath(ctx, labelX, labelY, labelWidth, labelHeight, 8);
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = 'rgba(255,255,255,.9)';
+          ctx.stroke();
+        } else {
+          ctx.fillRect(labelX, labelY, labelWidth, labelHeight);
+        }
+        ctx.fillStyle = '#fff';
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'center';
+        ctx.fillText(text, labelX + labelWidth / 2, labelY + labelHeight / 2, labelWidth - padding * 1.2);
+        ctx.restore();
+      }
+    }
+    function nativeCamera() {
+      if (!cameraToggle.checked || !isCameraVisible) return null;
+      const track=cameraStream?.getVideoTracks()[0];
+      if (!track?.label || track.readyState!=='live') throw new Error('請先開啟攝影機並確認預覽。');
+      if (backgroundEffectSelect.value!=='none') throw new Error('Rust 尚不支援背景特效，請先關閉特效或使用相容模式。');
+      const parent=previewContainer.getBoundingClientRect();
+      const box=webcamContainer.getBoundingClientRect();
+      if (!parent.width || !parent.height || !box.width || !box.height) throw new Error('請先確認攝影機位置。');
+      const shape=cameraShapeSelect.value;
+      const aspect=shape==='circle'?1:box.width/box.height;
+      const ratio=n=>Math.max(0,Math.min(1,n));
+      let decoration=null;
+      if (cameraBorderSelect.value!=='none' || (nameplateToggle.checked && nameplateText.value.trim())) {
+        const c=document.createElement('canvas');
+        c.width=640;
+        c.height=Math.round(c.width/aspect);
+        const context=c.getContext('2d');
+        if (cameraBorderSelect.value!=='none') {
+          context.lineWidth=Number(cameraBorderWidthSelect.value);
+          context.strokeStyle={white:'#fff',blue:'#3b82f6',amber:'#f59e0b'}[cameraBorderSelect.value];
+          roundedRectPath(context,0,0,c.width,c.height,shape==='circle'?c.width/2:shape==='rounded'?18:0);
+          context.stroke();
+        }
+        paintNameplate(context,0,0,c.width,c.height,shape==='circle');
+        decoration=nativeTexture(c);
+      }
+      return {device:track.label,shape,aspect,decoration,
+        x:ratio((box.left-parent.left)/parent.width),y:ratio((box.top-parent.top)/parent.height),width:ratio(box.width/parent.width)};
+    }
+
     const rustNotice = document.createElement('div');
     rustNotice.hidden = true;
     rustNotice.style.cssText = 'position:absolute;inset:0;z-index:5;align-content:center;text-align:center;padding:24px;background:#0f172a;color:#e2e8f0';
@@ -1034,7 +1191,7 @@
     });
     if (isAdvanced) desktopRecorder.onRustEvent(event => {
       if (event.event === 'progress' && rustRecording) {
-        encodingStatus.textContent = `Rust 原生錄影 · 已錄製 ${Math.floor(event.seconds)} 秒`;
+        encodingStatus.textContent = nativeSummary + ' · 已錄製 ' + Math.floor(event.seconds) + ' 秒';
       }
       if (event.event === 'warning') { updateDesktopSaveStatus(event.message, true); alert(event.message); }
       if (event.event === 'finalizing' && rustRecording && isRecording) stopRecording();
@@ -2372,51 +2529,7 @@
             ctx.restore();
           }
 
-          if (nameplateToggle.checked && nameplateText.value.trim()) {
-            ctx.save();
-            const sizeScale = { small: 0.8, medium: 1, large: 1.25, xlarge: 1.5 }[nameplateSizeSelect.value];
-            const fontSize = Math.max(12, Math.round(drawW / 13 * sizeScale));
-            ctx.font = `600 ${fontSize}px sans-serif`;
-            const text = nameplateText.value.trim();
-            const padding = fontSize * 0.7;
-            const safeX = drawX + (isCircle ? drawW * 0.15 : 0);
-            const safeWidth = drawW * (isCircle ? 0.7 : 1);
-            const measuredWidth = ctx.measureText(text).width + padding * 2;
-            const labelHeight = fontSize * 2.1;
-            const style = nameplateStyleSelect.value;
-            let labelWidth = style === 'banner' ? safeWidth : Math.min(measuredWidth, safeWidth);
-            if (style === 'accent') labelWidth = safeWidth * 0.92;
-            const labelX = safeX + (safeWidth - labelWidth) / 2;
-            const labelY = drawY + drawH - labelHeight - (isCircle ? drawH * 0.08 : 0);
-            const alpha = Number(nameplateOpacity.value) / 100;
-            ctx.fillStyle = hexToRgba(nameplateColor.value, alpha);
-
-            if (style === 'pill') {
-              roundedRectPath(ctx, labelX, labelY, labelWidth, labelHeight, labelHeight / 2);
-              ctx.fill();
-            } else if (style === 'minimal') {
-              roundedRectPath(ctx, labelX, labelY, labelWidth, labelHeight, 6);
-              ctx.fill();
-            } else if (style === 'accent') {
-              roundedRectPath(ctx, labelX, labelY, labelWidth, labelHeight, 6);
-              ctx.fill();
-              ctx.fillStyle = '#38bdf8';
-              ctx.fillRect(labelX, labelY, Math.max(4, fontSize * 0.28), labelHeight);
-            } else if (style === 'outline') {
-              roundedRectPath(ctx, labelX, labelY, labelWidth, labelHeight, 8);
-              ctx.fill();
-              ctx.lineWidth = 2;
-              ctx.strokeStyle = 'rgba(255,255,255,.9)';
-              ctx.stroke();
-            } else {
-              ctx.fillRect(labelX, labelY, labelWidth, labelHeight);
-            }
-            ctx.fillStyle = '#fff';
-            ctx.textBaseline = 'middle';
-            ctx.textAlign = 'center';
-            ctx.fillText(text, labelX + labelWidth / 2, labelY + labelHeight / 2, labelWidth - padding * 1.2);
-            ctx.restore();
-          }
+          paintNameplate(ctx,drawX,drawY,drawW,drawH,isCircle);
         }
         drawWatermark();
         if (canvasVideoTrack?.requestFrame) canvasVideoTrack.requestFrame();
@@ -2459,22 +2572,31 @@
     }
 
     document.addEventListener('visibilitychange', () => {
-      if (isRecording) startCompositeScheduler();
+      if (isRecording && !rustRecording && recordingEngine.value!=='rust') startCompositeScheduler();
     });
 
     async function startRustRecording() {
-      if (cameraToggle.checked || watermarkToggle.checked) throw new Error('Rust 原生模式尚未合成內建攝影機或浮水印。請先關閉這兩項，或改用原有相容模式。');
+      const mbps=nativeRate.value==='auto' ? null : Number(nativeRate.value==='custom' ? nativeMbps.value : nativeRate.value);
+      if (mbps!==null && (!Number.isInteger(mbps)||mbps<1||mbps>50)) throw new Error('位元率請輸入 1～50 的整數。');
+      const watermark=nativeWatermark();
       if (displaySurfaceMode.value === 'region') throw new Error('Rust 原生模式請選擇整個螢幕或應用程式視窗；自訂範圍請使用相容模式。');
       if (advancedRecordingMode.value !== 'direct' || advancedFormat.value === 'webm') throw new Error('Rust 原生模式請選擇「即時儲存」及 MP4／MKV。');
       if (micToggle.checked && micDeviceSelect.value && micDeviceSelect.value !== 'default') throw new Error('Rust 第一版使用 Windows 預設麥克風。請將麥克風選擇改為預設；指定裝置請使用相容模式。');
+      isPreparing = true;
+      if (cameraToggle.checked && !cameraStream) {
+        if (!await startCameraPreview(false)) throw new Error('攝影機沒有啟動，請檢查裝置。');
+        await new Promise(resolve=>requestAnimationFrame(()=>resolve()));
+      }
+      const camera=nativeCamera();
       lockRustSettings(true);
+      if (cameraStream) stopCameraPreview();
       isPreparing = true;
       setUIState('preparing');
       rustNotice.hidden = false;
       if (!await chooseDesktopCaptureSource(true)) { const error = new Error('已取消選擇來源'); error.name = 'AbortError'; throw error; }
       const nativeFormat = advancedFormat.value;
       const prepared = await desktopRecorder.prepareRecording({
-        engine:'rust', suggestedName:`${getRecordingBaseName()}.${advancedFormat.value}`,
+        engine:'rust',camera,watermark,fps:Number(nativeFps.value),mbps, suggestedName:`${getRecordingBaseName()}.${advancedFormat.value}`,
         format:advancedFormat.value, quality:advancedQuality.value, codec:advancedCodec.value,
         systemAudio:sysAudioToggle.checked, microphone:micToggle.checked,
         software:document.getElementById('rustEncoderMode').value === 'software'
@@ -2494,7 +2616,11 @@
       lastResumeTime = Date.now();
       recordingStartedAt = new Date();
       timerInterval = setInterval(updateTimer, 1000);
-      encodingStatus.textContent = `Rust／Windows 原生擷取 · ${engine.encoder} · ${engine.width}×${engine.height} · ${engine.fps} FPS`;
+      nativeSummary = 'Rust · ' + engine.encoder + ' · ' + engine.width + '×' + engine.height + ' · ' + engine.fps + ' fps'
+        + (engine.mbps ? ' · 目標 ' + engine.mbps + ' Mbps' : '')
+        + (engine.camera ? ' · 攝影機' : '') + (engine.watermark ? ' · 浮水印' : '')
+        + (!engine.watermark && !engine.camera ? ' · 原始影像直錄' : '');
+      encodingStatus.textContent = nativeSummary;
       setUIState('recording');
     }
 

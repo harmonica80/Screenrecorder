@@ -18,10 +18,12 @@ const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
   const events = [];
   const recording = createRustRecording(binary,ffmpeg,file,{
     source:sources[0].id,format:'mp4',codec:'h264',quality:'small',software:true,
-    systemAudio:false,microphone:false
+    systemAudio:false,microphone:false,fps:24,mbps:6,
+    watermark:{texture:{w:1,h:1,hex:'ff0000ff'},width:0.12,position:'top-left',mx:0,my:0}
   }, event => { events.push(event); console.log(JSON.stringify(event)); });
   try {
-    await recording.ready;
+    const ready = await recording.ready;
+    if (ready.fps!==24 || ready.mbps!==6 || !ready.watermark) throw new Error('Wrong native profile');
     await delay(1200);
     await recording.pause(true);
     await delay(1200);
@@ -30,6 +32,8 @@ const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
     await recording.finalize();
     if (recording.result.seconds < 2 || recording.result.seconds > 3.5) throw new Error('Pause leaked into video duration');
     await exec(ffmpeg,['-v','error','-i',file,'-f','null','-'],{windowsHide:true,timeout:60000});
+    const {stdout} = await exec(ffmpeg,['-v','error','-i',file,'-frames:v','1','-vf','crop=8:8:4:4,scale=1:1','-pix_fmt','rgb24','-f','rawvideo','pipe:1'],{encoding:'buffer',windowsHide:true});
+    if (stdout.length!==3 || stdout[0]<180 || stdout[1]>60 || stdout[2]>60) throw new Error('Red layer missing in decoded MP4');
     if (events.some(e=>e.event==='warning'||e.event==='error')) throw new Error('Capture reported a warning/error');
     console.log('Native WGC capture, pause/resume, MP4 mux and full video decode passed.');
   } finally { await recording.cancel(); }

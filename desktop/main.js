@@ -3,7 +3,7 @@ const { createShortcuts } = require('./shortcuts');
 const advancedEdition = require('../package.json').edition === 'advanced';
 const { createNativeMedia } = require('./native-media');
 const { createLiveRecording } = require('./live-recording');
-const { validateRustOptions, listRustSources, createRustRecording } = require('./rust-recorder');
+const { resolveCamera, validateRustOptions, listRustSources, createRustRecording } = require('./rust-recorder');
 function pathForRustBinary() {
   const p = require('node:path');
   return p.join(app.isPackaged ? process.resourcesPath : p.join(__dirname, '..', 'vendor'), 'native', 'screenrecorder-native.exe');
@@ -238,6 +238,7 @@ function registerRecordingHandlers() {
     if (options.engine === 'rust') {
       if (!advancedEdition || process.platform !== 'win32') throw new Error('原生核心需要 Windows 進階版。');
       await fs.access(pathForRustBinary());
+      if (options.camera) options.camera.device = await resolveCamera(pathForNativeBinary(), options.camera.device);
       rustOptions = validateRustOptions({...options,source:selectedCapture?.id});
       selectedCapture = null;
     }
