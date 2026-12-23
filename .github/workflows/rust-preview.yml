@@ -19,6 +19,7 @@ jobs:
       - name: Test native timeline and compile Windows capture core
         run: |
           cargo test --locked --manifest-path native-recorder/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Push-Location native-recorder
           cargo build --locked --release --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -45,13 +46,15 @@ jobs:
       - name: Verify executable description
         shell: pwsh
         run: |
-          $exe = Get-Item 'release-advanced/Screenrecorder-Pro-Advanced-0.3.0-beta.2-Portable.exe'
+          $exe = Get-Item 'release-advanced/Screenrecorder-Pro-Advanced-0.3.0-beta.3-Portable.exe'
+          if ($exe.Length -lt 1MB) { throw "Incomplete executable" }
+          Write-Host "EXE $($exe.Name) $($exe.Length) SHA256 $((Get-FileHash $exe.FullName).Hash)"
           $actual = $exe.VersionInfo.FileDescription
           $expected = 'Screenrecorder螢幕錄影工具 Windows 免安裝進階版'
           if ($actual -cne $expected) { throw "Unexpected FileDescription: $actual" }
           Write-Host "FileDescription verified: $actual"
       - uses: actions/upload-artifact@v4
         with:
-          name: Screenrecorder-Pro-Advanced-0.3.0-beta.2
+          name: Screenrecorder-Pro-Advanced-0.3.0-beta.3
           path: release-advanced/*.exe
           retention-days: 14

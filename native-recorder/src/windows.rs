@@ -177,10 +177,9 @@ struct AudioCapture {
     stream: cpal::Stream,
     writer: thread::JoinHandle<Result<AudioFile>>,
 }
-struct Chunk {
-    end: Duration,
-    samples: Vec<i16>,
-}
+#[path = "audio_timing.rs"]
+mod audio_timing;
+use audio_timing::{Chunk, aligned};
 fn audio(
     device: cpal::Device,
     loopback: bool,
@@ -212,13 +211,8 @@ fn audio(
                 .callback
                 .duration_since(&timestamp.capture)
                 .unwrap_or_default();
-            let length =
-                Duration::from_secs_f64(samples.len() as f64 / channels as f64 / rate as f64);
-            let end = elapsed
-                .saturating_sub(latency)
-                .saturating_add(length)
-                .min(elapsed + length);
-            if tx.try_send(Chunk { end, samples }).is_err() {
+            let start = (elapsed.saturating_sub(latency).as_secs_f64() * rate as f64).round() as u64;
+            if tx.try_send(Chunk { start, samples }).is_err() {
                 fail(&failure, "音訊磁碟寫入跟不上，已停止錄影以避免漏音。");
             }
         }
@@ -265,10 +259,8 @@ fn audio(
         let mut output = BufWriter::new(file);
         let mut written = 0_u64;
         let zeros = [0_u8; 8192];
-        for chunk in rx {
-            let end_frame = (chunk.end.as_secs_f64() * rate as f64).round() as u64;
-            let frames = chunk.samples.len() as u64 / channels as u64;
-            let start = end_frame.saturating_sub(frames) * channels as u64;
+        for chunk in aligned(rx, rate, channels) {
+            let start = chunk.start * channels as u64;
             let mut gap = start.saturating_sub(written) * 2;
             while gap > 0 {
                 let n = gap.min(zeros.len() as u64) as usize;
