@@ -252,4 +252,56 @@ mod tests {
             .is_err()
         );
     }
+    #[test]
+    fn local_clock_and_margin() {
+        let mut clock = Mark {
+            texture: Texture {
+                w: 19,
+                h: 1,
+                hex: "ff0000ff".repeat(19),
+            },
+            width: 0.5,
+            mx: 0.1,
+            my: 0.1,
+            position: "bottom-right".into(),
+            clock: true,
+        }
+        .prepare(100, 50)
+        .unwrap();
+        let mut frame = vec![0; 100 * 50 * 4];
+        clock.paint(&mut frame, 100);
+        assert_eq!(clock.last.len(), 19);
+        assert_eq!(clock.sprite.rect.x, 40);
+        assert_eq!(frame[(44 * 100 + 89) * 4 + 2], 255);
+        assert_eq!(frame[(45 * 100 + 89) * 4 + 2], 0);
+    }
+
+    #[test]
+    fn camera_with_nameplate_stays_on_screen() {
+        let cam = Camera {
+            device: "demo".into(),
+            x: 0.99,
+            y: 0.99,
+            width: 0.4,
+            aspect: 1.,
+            shape: "circle".into(),
+            decoration: Some(Texture {
+                w: 1,
+                h: 2,
+                hex: "0000000000ff00ff".into(),
+            }),
+        };
+        let r = cam.rect(100, 60);
+        assert_eq!((r.x, r.y, r.w, r.h), (60, 20, 40, 40));
+        let mut frame = vec![0; 100 * 60 * 4];
+        paint_camera(&mut frame, 100, &[127; 40 * 40 * 4], r, &cam.shape);
+        cam.decoration
+            .unwrap()
+            .sprite(r)
+            .unwrap()
+            .paint(&mut frame, 100);
+        assert_eq!(frame[(30 * 100 + 80) * 4], 127);
+        assert_eq!(frame[(50 * 100 + 80) * 4 + 1], 255);
+        assert_eq!(frame[(20 * 100 + 60) * 4], 0);
+    }
 }

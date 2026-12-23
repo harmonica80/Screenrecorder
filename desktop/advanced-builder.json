@@ -38,10 +38,10 @@
         ]
       }
     ],
-    "artifactName": "Screenrecorder-Pro-Advanced-0.2.6-Portable.exe",
+    "artifactName": "Screenrecorder-Pro-Advanced-0.3.0-beta.1-Portable.exe",
     "icon": "assets/app-icon.ico"
   },
   "portable": {
-    "artifactName": "Screenrecorder-Pro-Advanced-0.2.6-Portable.exe"
+    "artifactName": "Screenrecorder-Pro-Advanced-0.3.0-beta.1-Portable.exe"
   }
 }
