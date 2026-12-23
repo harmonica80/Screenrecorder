@@ -613,7 +613,7 @@
               </div>
               <label class="text-xs text-slate-600">去背品質
                 <select id="segmentationQualitySelect" class="mt-1 w-full bg-white border border-slate-200 rounded-lg p-2 text-slate-700">
-                  <option value="quality" selected>人像清晰（預設・內建模型）</option><option value="performance">效能優先（快速）</option><option value="rvm">RVM（實驗性）</option>
+                  <option value="quality" selected>人像清晰（預設・內建模型）</option><option value="performance">效能優先（快速）</option><option value="rvm">RVM＋人像保護（實驗性）</option>
                 </select>
                 <span id="rvmDiagnostic" role="status" style="display:none; white-space:pre-wrap; overflow-wrap:anywhere; color:#b91c1c; margin-top:6px;"></span>
               </label>
@@ -1878,6 +1878,10 @@
     segmentationQualitySelect.addEventListener('change', () => {
       window.recordingPreferences.storage.setItem('desktopMatteModeV2', segmentationQualitySelect.value);
       document.getElementById('rvmDiagnostic').style.display='none';
+      qualitySegmentationFailed=false;
+      rvmMattingFailed=false;
+      segmentationQualitySelect.querySelector('[value=quality]').textContent='人像清晰（預設・內建模型）';
+      segmentationQualitySelect.querySelector('[value=rvm]').textContent='RVM＋人像保護（實驗性）';
       if (backgroundEffectSelect.value !== 'none') startSegmentationLoop();
     });
     applyCameraAppearance();
@@ -1989,6 +1993,23 @@
         const values = backgroundMask.getAsFloat32Array();
         const isMulticlass = confidenceMasks.length > 1;
         getRawAlpha = index => isMulticlass ? 1 - values[index] : values[index];
+        // Use the same frame for both models. RVM only refines uncertain boundaries.
+        if (results.rvmMatteCanvas && isMulticlass) {
+          if(rawMaskCanvas.width!==matteWidth || rawMaskCanvas.height!==matteHeight){
+            rawMaskCanvas.width=matteWidth;
+            rawMaskCanvas.height=matteHeight;
+          }
+          rawMaskCtx.clearRect(0,0,matteWidth,matteHeight);
+          rawMaskCtx.drawImage(results.rvmMatteCanvas,0,0,matteWidth,matteHeight);
+          const rvm=rawMaskCtx.getImageData(0,0,matteWidth,matteHeight).data;
+          getRawAlpha=i=>{
+            const person=1-values[i];
+            if(person<=0.10 || person>=0.65)return person;
+            const edge=rvm[4*i+3]/255;
+            const mix=Math.max(0,1-Math.abs(person-0.375)/0.275);
+            return person+0.35*mix*(edge-person);
+          };
+        }
       } else {
         const sourceMask = results.segmentationMask;
         if (!sourceMask) throw new Error('人像分割結果沒有遮罩');
@@ -2023,7 +2044,7 @@
 
       const image = matteMaskCtx.createImageData(matteWidth, matteHeight);
       const blur=backgroundEffectSelect.value==='blur';
-      const low=blur?0.06:0.22, high=blur?0.45:0.68;
+      const low=blur?0.06:0.22, high=blur?0.40:0.65;
       for (let i = 0; i < count; i++) {
         const raw = Math.max(0, Math.min(1, Number(getRawAlpha(i)) || 0));
         let alpha = raw;
@@ -2056,7 +2077,7 @@
         webcamEffectCanvas.width=width;webcamEffectCanvas.height=height;
       }
       const source=results.image||webcamVideo;
-      const matte=results.rvmMatteCanvas ? writeStabilizedMatte({segmentationMask:results.rvmMatteCanvas,alphaOnly:true}) : writeStabilizedMatte(results);
+      const matte=writeStabilizedMatte(results);
       const foreground=source;
       try{
         if(gpuCompositor===undefined)gpuCompositor=window.createCameraCompositor();
@@ -2065,7 +2086,7 @@
       }catch(err){console.warn('WebGL 無法使用，改用 2D 合成',err);gpuCompositor=null;}
       if(!gpuCompositor)renderCamera2D(results,matte);
       if(!effectReady){
-        const model=results.confidenceMasks?'內建人像模型':results.rvmMatteCanvas?'RVM':'快速模型';
+        const model=results.rvmMatteCanvas?'RVM＋人像保護':results.confidenceMasks?'內建人像模型':'快速模型';
         effectState.textContent=model+' · '+(gpuCompositor?'WebGL 2 合成。':'2D 合成。');
       }
       effectReady=true;effectTime=performance.now();
@@ -2108,13 +2129,19 @@
       const generation = segmentationGeneration;
       try {
         if (segmentationQualitySelect.value === 'rvm' && !rvmMattingFailed) {
-          const snapshot = captureSegmentationFrame(960);
+          const snapshot = captureSegmentationFrame(640);
           if (!snapshot) return;
           try {
             if (!rvmMatting) rvmMatting = new window.RVMMatting();
             const result = await rvmMatting.infer(snapshot.input);
             if (generation !== segmentationGeneration || backgroundEffectSelect.value === 'none') return;
-            renderEffectPreview({ image: snapshot.frame, rvmMatteCanvas: result.matteCanvas, rvmForegroundCanvas: result.foregroundCanvas });
+            const segmenter=await initializeQualitySegmenter();
+            if(generation!==segmentationGeneration)return;
+            const timestamp=lastQualityTimestamp=Math.max(lastQualityTimestamp+1,performance.now());
+            const portrait=segmenter.segmentForVideo(snapshot.input,timestamp);
+            try {
+              renderEffectPreview({image:snapshot.frame, rvmMatteCanvas:result.matteCanvas, confidenceMasks:portrait.confidenceMasks});
+            } finally { portrait.close(); }
             webcamVideo.style.visibility = 'hidden';
             webcamEffectCanvas.style.display = 'block';
             return;
@@ -2155,7 +2182,10 @@
             if (generation !== segmentationGeneration) return;
             qualitySegmentationFailed = true;
             const qualityOption = segmentationQualitySelect.querySelector('option[value="quality"]');
-            if (qualityOption) qualityOption.textContent = '品質優先（載入失敗，已改用快速模式）';
+            if (qualityOption) qualityOption.textContent = '人像清晰（暫用快速模式）';
+            const diagnostic=document.getElementById('rvmDiagnostic');
+            diagnostic.textContent='內建人像模型無法使用，請切換模式後重試。'+String(error?.message||error).slice(0,240);
+            diagnostic.style.display='block';
             resetMatteHistory();
             console.warn('高品質人像分割無法啟動，改用快速人像模型：', error);
           }

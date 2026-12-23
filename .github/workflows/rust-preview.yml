@@ -31,7 +31,7 @@ jobs:
       - name: Bundle pinned offline portrait engine and fetch test-only portrait
         shell: pwsh
         run: |
-          npm install --prefix .model-tools --no-audit --no-fund --ignore-scripts --no-save @mediapipe/tasks-vision@0.10.14
+          npm install --prefix .model-tools --no-audit --no-fund --ignore-scripts --no-save @mediapipe/tasks-vision@0.10.14 playwright-core@1.57.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $pkg = '.model-tools/node_modules/@mediapipe/tasks-vision'
           $out = 'assets/person-model'
@@ -57,10 +57,13 @@ jobs:
         env:
           ELECTRON_BUILDER_COMPRESSION_LEVEL: '1'
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Test packaged Electron app through its own HTTP server
+        timeout-minutes: 2
+        run: node tests/packaged-portrait.cjs
       - name: Verify executable description
         shell: pwsh
         run: |
-          $exe = Get-Item 'release-advanced/Screenrecorder-Pro-Advanced-0.3.0-beta.5-Portable.exe'
+          $exe = Get-Item 'release-advanced/Screenrecorder-Pro-Advanced-0.3.0-beta.6-Portable.exe'
           if ($exe.Length -lt 1MB) { throw "Incomplete executable" }
           Write-Host "EXE $($exe.Name) $($exe.Length) SHA256 $((Get-FileHash $exe.FullName).Hash)"
           $actual = $exe.VersionInfo.FileDescription
@@ -69,6 +72,6 @@ jobs:
           Write-Host "FileDescription verified: $actual"
       - uses: actions/upload-artifact@v4
         with:
-          name: Screenrecorder-Pro-Advanced-0.3.0-beta.5
+          name: Screenrecorder-Pro-Advanced-0.3.0-beta.6
           path: release-advanced/*.exe
           retention-days: 14

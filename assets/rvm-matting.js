@@ -9,7 +9,7 @@
       this.states = null;
       this.width = 0;
       this.height = 0;
-      this.longSide = 960;
+      this.longSide = 640;
       this.timings = [];
     }
     async initialize() {
@@ -83,28 +83,20 @@
         out = await this.session.run(feeds);
       } finally { tensor.dispose(); feeds.downsample_ratio.dispose(); }
       this.stage = '處理 RVM 推論結果';
-      const pha = out.pha, fgr = out.fgr;
+      const pha = out.pha;
       const outH = pha.dims[2], outW = pha.dims[3], outPlane = outW * outH;
       const matteCanvas = document.createElement('canvas');
       matteCanvas.width = outW; matteCanvas.height = outH;
       const mctx = matteCanvas.getContext('2d');
       const matte = mctx.createImageData(outW, outH);
-      const foregroundCanvas = document.createElement('canvas');
-      foregroundCanvas.width = outW; foregroundCanvas.height = outH;
-      const fctx = foregroundCanvas.getContext('2d');
-      const foreground = fctx.createImageData(outW, outH);
       for (let i = 0; i < outPlane; i++) {
         const alpha = Math.max(0, Math.min(1, pha.data[i]));
         const p = i * 4;
         matte.data[p] = matte.data[p + 1] = matte.data[p + 2] = 255;
         matte.data[p + 3] = Math.round(alpha * 255);
-        foreground.data[p] = Math.round(Math.max(0, Math.min(1, fgr.data[i])) * 255);
-        foreground.data[p + 1] = Math.round(Math.max(0, Math.min(1, fgr.data[outPlane + i])) * 255);
-        foreground.data[p + 2] = Math.round(Math.max(0, Math.min(1, fgr.data[outPlane * 2 + i])) * 255);
-        foreground.data[p + 3] = 255;
       }
       mctx.putImageData(matte, 0, 0);
-      fctx.putImageData(foreground, 0, 0);
+
       const next = {};
       for (const n of ['r1o', 'r2o', 'r3o', 'r4o']) {
         const t = out[n];
@@ -119,7 +111,7 @@
         const sorted = [...this.timings].sort((a,b) => a-b);
         if (sorted[7] > 45) { this.longSide = 640; this.reset(); }
       }
-      return { matteCanvas, foregroundCanvas };
+      return { matteCanvas };
     }
     close() { this.reset(); this.session?.release?.(); this.session = null; }
   }
