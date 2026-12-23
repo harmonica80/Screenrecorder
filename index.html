@@ -11,6 +11,12 @@
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.2/vision_bundle.js"></script>
   <script src="assets/rvm-matting.js"></script>
   <style>
+    .mode-hidden, #advancedOutputSettings [hidden], #editorEncodingOptions[hidden] { display:none !important }
+    #advancedOutputSettings select, #editorEncodingOptions select { max-width:100%;padding:4px 6px;border-radius:5px; }
+    #advancedOutputSettings label { line-height:1.9 }
+    #editorEncodingOptions {margin:10px 0;padding:8px 12px;background:#eef2ff;border-radius:8px;font-size:14px}
+    #encodingStatus:empty {display:none}
+
     html.desktop-mode main {
       display: grid !important;
       grid-template-columns: minmax(280px, 1fr) minmax(560px, 2fr);
@@ -344,13 +350,13 @@
             <p id="nativeEstimate" style="font-size:12px;color:#4338ca"></p>
             <p style="font-size:12px;margin-top:6px">支援螢幕或視窗、即時儲存 MP4／MKV、系統音訊及預設麥克風。請在錄影前拖曳子母畫面並設定姓名牌與浮水印。錄製期間位置固定，不顯示即時預覽。攝影機以 Windows 原生裝置預設格式擷取，最高合成 30 fps。AI 背景、框選範圍與 WebM 請改用相容模式。音訊暫存每小時每個立體聲來源約需 0.7 GB。</p>
           </div>
-          <label>錄影方式 <select id="advancedRecordingMode"><option value="direct">即時儲存所選格式（預設）</option><option value="post">先錄 WebM，停止後再轉檔</option></select></label><br>
+          <label style="display:block;margin-bottom:8px">錄影方式 <select id="advancedRecordingMode"><option value="direct">即時儲存所選格式（預設）</option><option value="post">先錄 WebM，停止後再轉檔</option></select></label>
           <label>錄影／輸出格式 <select id="advancedFormat"><option value="mp4">MP4</option><option value="mkv">MKV</option><option value="webm">WebM（即時錄影保留原編碼）</option></select></label>
           <label style="display:block;margin-top:8px">影片編碼 <select id="advancedCodec"><option value="auto">預設（MP4：H.264；MKV 即時：保留原編碼）</option><option value="h264">H.264（相容性佳）</option><option value="h265">H.265／HEVC（節省空間，較耗 CPU）</option></select></label>
           <p id="advancedCodecHint" style="font-size:12px;margin-top:6px">H.265 使用軟體編碼，支援 MP4／MKV；播放相容性依裝置而異，檔案大小仍取決於內容與畫質。MKV 無損封裝會保留原編碼，不套用此選項。</p>
           <label style="display:block;margin-top:8px">輸出畫質 <select id="advancedQuality"><option value="balanced">平衡</option><option value="high">高畫質</option><option value="small">較小檔案</option></select></label>
           <label style="display:block;margin-top:8px"><input id="advancedAutoConvert" type="checkbox" checked> 使用「先錄 WebM」時，停止後自動轉為所選格式</label>
-          <p style="font-size:12px;margin-top:8px">即時模式直接儲存所選格式：MP4 同步編碼，較耗 CPU；MKV 預設保留擷取編碼，選擇 H.264／H.265 時同步編碼；WebM 直接寫入。停止時只需完成剩餘處理。輸出畫質適用即時重新編碼與事後轉檔；保留原編碼時使用下方擷取設定。先錄 WebM 再轉檔會保留原始檔，需兩份磁碟空間。</p>
+
         </div>
         <!-- 錄影檔案命名 -->
         <div>
@@ -770,6 +776,7 @@
           <strong>「相容性優先：H.264 + AAC／MP4」</strong>。
           使用 WebM 錄影可能會因瀏覽器即時封裝格式而無法快速處理；WebM 請改用「相容模式」。
         </div>
+        <div id="editorEncodingOptions" hidden><div style="font-size:12px;color:#475569">僅用於重新編碼輸出，不影響錄影或無損封裝。</div></div>
         <p id="editorStatus" class="mt-3 text-xs text-slate-500"></p>
         <div id="splitDownloads" class="mt-2 flex flex-wrap gap-2"></div>
       </div>
@@ -1015,9 +1022,7 @@
     let nativeSourcePath = '';
     const advancedFormat = document.getElementById('advancedFormat');
     const advancedCodec = document.getElementById('advancedCodec');
-    function updateAdvancedCodec() { advancedCodec.disabled = advancedFormat.value === 'webm'; }
-    advancedFormat.addEventListener('change', updateAdvancedCodec);
-    updateAdvancedCodec();
+
     const advancedQuality = document.getElementById('advancedQuality');
     const advancedAutoConvert = document.getElementById('advancedAutoConvert');
     const advancedRecordingMode = document.getElementById('advancedRecordingMode');
@@ -1044,7 +1049,7 @@
       document.getElementById('nativeEstimate').textContent = nativeRate.value === 'auto'
         ? '由輸出畫質與編碼器決定。若要指定錄影位元率，請改選其他項目。'
         : Number.isInteger(mbps) && mbps >= 1 && mbps <= 50
-          ? '影像約 ' + (mbps * 7.5).toFixed(1) + ' MB／分鐘。指定值優先於下方輸出畫質，實際大小依編碼結果而定。'
+          ? '影像約 ' + (mbps * 7.5).toFixed(1) + ' MB／分鐘。位元率只套用至錄影，剪輯輸出畫質可在編輯區設定。'
           : '請輸入 1～50 之間的整數。';
     }
     nativeRate.addEventListener('change',refreshNativeRate);
@@ -1182,13 +1187,100 @@
     rustNotice.style.cssText = 'position:absolute;inset:0;z-index:5;align-content:center;text-align:center;padding:24px;background:#0f172a;color:#e2e8f0';
     rustNotice.textContent = 'Rust 原生核心直接擷取畫面；停止錄影後可在此播放。';
     previewContainer.appendChild(rustNotice);
-    recordingEngine.addEventListener('change', () => {
-      const native = recordingEngine.value === 'rust';
-      document.getElementById('rustEngineSettings').hidden = !native;
-      document.getElementById('advancedCodecHint').textContent = native
-        ? '原生模式的預設編碼為 H.264（MP4／MKV）。硬體編碼依裝置偵測結果；CPU 備援不保證即時效能。'
-        : 'H.265 使用軟體編碼，支援 MP4／MKV；播放相容性依裝置而異，檔案大小仍取決於內容與畫質。MKV 無損封裝會保留原編碼，不套用此選項。';
-    });
+    function installAdvancedControls() {
+      const byId = id => document.getElementById(id);
+      const row = el => el.closest('label');
+      const quality = row(advancedQuality), codec = row(advancedCodec);
+      const status = byId('advancedCodecHint');
+      const capture = row(encodingPresetSelect);
+      const originalNames = [...encodingPresetSelect.options].map(o=>o.textContent);
+      const rates = {auto:5, vp9:3.5, av1:2.5, high:8};
+      const region = displaySurfaceMode.querySelector('[value="region"]');
+      const webm = advancedFormat.querySelector('[value="webm"]');
+      const editorOptions = byId('editorEncodingOptions');
+      const aux = byId('advancedOutputSettings');
+      const hide = (el,off) => el.classList.toggle('mode-hidden',off);
+      let previousNative = false, savedFormat, savedSurface, savedEffect;
+      function sync() {
+        const native = recordingEngine.value === 'rust';
+        if (native !== previousNative) {
+          if (native) {
+            savedFormat = advancedFormat.value;
+            savedSurface = displaySurfaceMode.value;
+            savedEffect = backgroundEffectSelect.value;
+          } else {
+            if (savedFormat === 'webm' && advancedFormat.value === 'mp4') advancedFormat.value='webm';
+            if (savedSurface === 'region' && displaySurfaceMode.value === 'window') displaySurfaceMode.value='region';
+            if (savedEffect) backgroundEffectSelect.value=savedEffect;
+          }
+          previousNative = native;
+          if (!native && cameraStream) applyBackgroundEffect();
+        }
+        webm.hidden = webm.disabled = native;
+        region.hidden = region.disabled = native;
+        if (native) {
+          if (advancedFormat.value === 'webm') advancedFormat.value='mp4';
+          if (displaySurfaceMode.value === 'region') displaySurfaceMode.value='window';
+          if (backgroundEffectSelect.value !== 'none') {
+            backgroundEffectSelect.value='none';
+            applyBackgroundEffect();
+          }
+        }
+        const format = advancedFormat.value;
+        const web = format === 'webm';
+        const post = !native && !web && advancedRecordingMode.value === 'post';
+        const manual = post && !advancedAutoConvert.checked;
+        const retain = !native && !post && format==='mkv' && advancedCodec.value==='auto';
+        const customRate = native && nativeRate.value!=='auto';
+        const mp4Capture = !native && format==='mp4' && !post && MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus');
+        const exportOnly = web || retain || customRate || manual;
+        byId('rustEngineSettings').hidden=!native;
+        hide(row(advancedRecordingMode), native || web);
+        hide(row(advancedAutoConvert), !post);
+        hide(capture,native);
+        hide(micDeviceSelect,native);
+        micDeviceSelect.previousElementSibling.textContent=native?'使用 Windows 預設麥克風':'加入您的語音旁白解說';
+        hide(row(cameraQualitySelect).parentElement,native);
+        hide(row(backgroundEffectSelect),native);
+        hide(row(segmentationQualitySelect),native || backgroundEffectSelect.value==='none');
+        hide(row(cameraBorderWidthSelect),cameraBorderSelect.value==='none');
+        hide(codec,web);
+        advancedCodec.disabled=web;
+        advancedCodec.options[0].textContent=(!native && !post && format==='mkv')?'保留擷取編碼':'自動（H.264）';
+        codec.firstChild.textContent=manual?'轉檔／剪輯編碼 ':'影片編碼 ';
+        quality.firstChild.textContent=exportOnly?'轉檔／剪輯畫質 ':post?'轉檔畫質 ':'輸出畫質 ';
+        const put = (el,editor) => {
+          const target=editor?editorOptions:aux;
+          if (el.parentNode!==target) {
+            if (editor) target.append(el);
+            else target.insertBefore(el,status);
+          }
+        };
+        put(codec,manual);
+        put(quality,exportOnly);
+        if (codec.parentNode===quality.parentNode && codec.nextElementSibling!==quality) quality.before(codec);
+        editorOptions.hidden=!exportOnly;
+        capture.firstChild.textContent=mp4Capture?'擷取位元率':post?'WebM 原始檔編碼與品質':'擷取編碼與品質';
+        [...encodingPresetSelect.options].forEach((o,i)=>{
+          o.textContent=mp4Capture ? (o.value==='auto'?'預設 · ':'')+rates[o.value]+' Mbps' : originalNames[i];
+        });
+        const msg = native ? '即時儲存 '+format.toUpperCase()+'。'+(customRate?'錄影使用指定的位元率。':'') :
+          web ? '直接儲存 WebM，不需轉檔。' :
+          manual ? '只儲存 WebM，稍後可在剪輯區手動轉檔。' :
+          post ? '停止後另外產生 '+format.toUpperCase()+'，並保留 WebM 原始檔。' :
+          retain ? '直接封裝為 MKV，保留擷取畫質。' :
+          '錄製時同步編碼為 '+format.toUpperCase()+'，會增加 CPU 負擔。';
+        status.textContent=msg;
+        if (!isRecording && !isPreparing) encodingStatus.textContent = native ? '' :
+          mp4Capture ? '此處控制壓縮前段的 VP8 擷取品質，成品編碼由上方設定。' : '開始錄影時會顯示實際擷取格式。';
+        refreshNativeRate();
+      }
+      for (const el of [recordingEngine,advancedFormat,advancedCodec,advancedRecordingMode,
+        advancedAutoConvert,nativeRate,backgroundEffectSelect,cameraBorderSelect,encodingPresetSelect,displaySurfaceMode]) {
+        el.addEventListener('change',sync);
+      }
+      sync();
+    }
     if (isAdvanced) desktopRecorder.onRustEvent(event => {
       if (event.event === 'progress' && rustRecording) {
         encodingStatus.textContent = nativeSummary + ' · 已錄製 ' + Math.floor(event.seconds) + ' 秒';
@@ -1309,7 +1401,7 @@
       outputEngineSelect.value = isAdvanced ? 'native' : 'compatible';
       outputEngineSelect.parentElement.nextElementSibling.textContent = '輕量版以本機播放重新輸出 WebM，不需下載轉檔引擎。輸出時間接近片段長度；音量節點會套用至輸出影片，完成後可開啟檔案所在資料夾。';
       editorPanel.querySelector('p').textContent = '裁切、分割與音量調整在本機重新輸出影片。';
-      if (isAdvanced) outputEngineSelect.parentElement.nextElementSibling.textContent = '內建原生 FFmpeg，可直接讀取硬碟影片處理，不必播放整段。輸出格式與畫質請在「錄影進階設定」選擇。無損快速封裝只輸出 MKV，且不套用音量節點；精準模式會重新編碼。';
+      if (isAdvanced) outputEngineSelect.parentElement.nextElementSibling.textContent = '內建原生 FFmpeg，可直接讀取硬碟影片處理，不必播放整段。輸出格式沿用錄影設定。無損快速封裝只輸出 MKV，且不套用音量節點；精準模式會重新編碼。';
     }
 
     // 重新排列設定：倒數、浮水印置於攝影機上方，子母畫面設定併入攝影機區塊。
@@ -2580,8 +2672,7 @@
       if (mbps!==null && (!Number.isInteger(mbps)||mbps<1||mbps>50)) throw new Error('位元率請輸入 1～50 的整數。');
       const watermark=nativeWatermark();
       if (displaySurfaceMode.value === 'region') throw new Error('Rust 原生模式請選擇整個螢幕或應用程式視窗；自訂範圍請使用相容模式。');
-      if (advancedRecordingMode.value !== 'direct' || advancedFormat.value === 'webm') throw new Error('Rust 原生模式請選擇「即時儲存」及 MP4／MKV。');
-      if (micToggle.checked && micDeviceSelect.value && micDeviceSelect.value !== 'default') throw new Error('Rust 第一版使用 Windows 預設麥克風。請將麥克風選擇改為預設；指定裝置請使用相容模式。');
+      if (advancedFormat.value === 'webm') throw new Error('請選擇 MP4 或 MKV。');
       isPreparing = true;
       if (cameraToggle.checked && !cameraStream) {
         if (!await startCameraPreview(false)) throw new Error('攝影機沒有啟動，請檢查裝置。');
@@ -2637,7 +2728,9 @@
         desktopWriteQueue = Promise.resolve();
         desktopWriteError = null;
         desktopQueuedBytes = 0;
-        recordingOutput = isAdvanced ? {format:advancedRecordingMode.value === 'direct' ? advancedFormat.value : 'webm',convert:advancedRecordingMode.value === 'post' && advancedAutoConvert.checked,outputFormat:advancedFormat.value,quality:advancedQuality.value,codec:advancedFormat.value === 'webm' ? 'auto' : advancedCodec.value} : {format:'webm',convert:false};
+        const post = isAdvanced && advancedFormat.value!=='webm' && advancedRecordingMode.value==='post';
+        recordingOutput = isAdvanced ? { ...nativeOptions(), format:post?'webm':advancedFormat.value,
+          convert:post && advancedAutoConvert.checked, outputFormat:advancedFormat.value } : {format:'webm',convert:false};
         desktopPendingPath = '';
         isPreparing = true;
         recordingRegion = null;
@@ -2750,7 +2843,7 @@
         const encoding = selectRecordingEncoding();
         if (recordingOutput.format === 'mp4' && MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')) {
           encoding.mimeType = 'video/webm;codecs=vp8,opus';
-          encoding.label = 'MP4 即時編碼（H.264／AAC；來源 VP8）';
+          encoding.label = 'MP4 即時編碼（' + (recordingOutput.codec==='h265'?'H.265':'H.264') + '／AAC；來源 VP8）';
         }
         recordingMimeType = encoding.mimeType;
         encodingStatus.textContent = `實際使用：${encoding.label} · ${encoding.mimeType} · ${(encoding.bitRate / 1000000).toFixed(1)} Mbps${encoding.usedFallback ? '（瀏覽器已自動改用可用格式）' : ''}`;
@@ -3047,56 +3140,93 @@
         panel.innerHTML = `
           <div class="flex items-center justify-between gap-4 border-b border-slate-200 px-6 py-4">
             <div><h2 class="text-xl font-bold text-slate-800">選擇錄影畫面</h2><p class="text-sm text-slate-500">${kind === 'screen' ? '請選擇要錄製的螢幕' : '請選擇要錄製的應用程式視窗'}</p></div>
-            <button type="button" data-cancel class="rounded-lg px-4 py-2 text-slate-600 hover:bg-slate-100">取消</button>
+            <div style="display:flex;gap:12px"><button type="button" data-refresh style="padding:7px 12px;background:#eff6ff;color:#1d4ed8;border-radius:8px">重新整理預覽</button><button type="button" data-cancel class="rounded-lg px-4 py-2 text-slate-600 hover:bg-slate-100">取消</button></div>
           </div>
           <div data-grid class="grid grid-cols-2 lg:grid-cols-3 gap-4 overflow-y-auto p-6"></div>`;
         const grid = panel.querySelector('[data-grid]');
-        grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;padding:16px;overflow:auto';
-        grid.textContent = '正在讀取螢幕／視窗清單…';
-        const timeout = setTimeout(() => {
-          if (!closed) grid.textContent = '讀取超過 15 秒，請取消後重試。若持續發生，請回報此訊息。';
-        }, 15000);
-        (native ? desktopRecorder.listRustSources(kind) : desktopRecorder.listCaptureSources(kind)).then(sources => {
-          clearTimeout(timeout);
-          if (closed) return;
-          grid.textContent = sources.length ? '' : '找不到可錄製的畫面，請取消並確認目標視窗已開啟。';
-          sources.forEach(source => {
-          const button = document.createElement('button');
-          button.style.cssText = 'border:2px solid #cbd5e1;border-radius:12px;padding:8px;background:white;color:#0f172a;cursor:pointer;text-align:left';
-          button.type = 'button';
-          button.className = 'group overflow-hidden rounded-xl border-2 border-slate-200 bg-white text-left transition hover:border-blue-500 hover:shadow-lg focus:border-blue-600 focus:outline-none';
-          button.innerHTML = `<img src="${source.thumbnail}" alt="" class="aspect-video w-full bg-slate-900 object-contain"><span class="block truncate px-3 py-2 text-sm font-medium text-slate-700">${escapeHtml(source.name)}</span>`;
-          if (!source.thumbnail) button.querySelector('img').hidden = true;
-          button.querySelector('img').style.cssText = 'display:block;width:100%;height:auto;aspect-ratio:auto;object-fit:contain;background:transparent';
-          button.addEventListener('click', async () => {
+        grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:16px;padding:16px;overflow:auto';
+        const refresh = panel.querySelector('[data-refresh]');
+        let timer, request=0, selecting=false;
+        function close(result) {
+          closed=true;
+          clearTimeout(timer);
+          overlay.remove();
+          resolve(result);
+        }
+        function card(source) {
+          const button=document.createElement('button');
+          button.type='button';
+          button.style.cssText='min-width:0;border:2px solid #cbd5e1;border-radius:12px;padding:8px;background:white;color:#0f172a;cursor:pointer;text-align:left';
+          button.onmouseenter=button.onfocus=()=>button.style.borderColor='#2563eb';
+          button.onmouseleave=button.onblur=()=>button.style.borderColor='#cbd5e1';
+          const frame=document.createElement('div');
+          frame.style.cssText='display:grid;place-items:center;overflow:hidden;aspect-ratio:16/9;background:#101827;color:#e2e8f0;border-radius:7px;font-size:13px';
+          const unavailable=()=>{frame.textContent='暫時無法預覽，請重新整理';};
+          if (source.thumbnail) {
+            const img=new Image();
+            img.alt='';
+            img.onerror=unavailable;
+            img.style.cssText='display:block;width:100%;height:100%;min-height:0;object-fit:contain';
+            img.src=source.thumbnail;
+            frame.append(img);
+          } else unavailable();
+          const caption=document.createElement('div');
+          caption.style.cssText='padding:9px 4px 2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px';
+          caption.textContent=source.name;
+          button.title=source.name;
+          button.append(frame,caption);
+          button.onclick=async()=>{
+            if (selecting || closed || refresh.disabled) return;
+            selecting=true;
+            refresh.disabled=true;
             try {
-            await desktopRecorder.selectCaptureSource({ id: source.id, includeAudio: sysAudioToggle.checked });
-            closed = true;
-            overlay.remove();
-            resolve(true);
-            } catch (error) { grid.textContent = '選擇畫面失敗：' + error.message; }
-          });
-          grid.appendChild(button);
-          });
-        }).catch(error => {
-          clearTimeout(timeout);
-          if (!closed) grid.textContent = '無法讀取畫面清單：' + error.message;
-        });
-        panel.querySelector('[data-cancel]').addEventListener('click', () => {
-          closed = true;
-          clearTimeout(timeout);
-          overlay.remove();
-          resolve(false);
-        });
-        overlay.addEventListener('click', event => {
-          if (event.target !== overlay) return;
-          closed = true;
-          clearTimeout(timeout);
-          overlay.remove();
-          resolve(false);
-        });
+              await desktopRecorder.selectCaptureSource({id:source.id,includeAudio:sysAudioToggle.checked});
+              close(true);
+            } catch(error) {
+              selecting=refresh.disabled=false;
+              grid.textContent='選擇畫面失敗：'+error.message;
+            }
+          };
+          return button;
+        }
+        async function reload(){
+          const token=++request;
+          refresh.disabled=true;
+          grid.textContent='正在取得預覽…';
+          // Keep this dialog out of the snapshot, including manual refreshes.
+          overlay.style.opacity='0';
+          const reveal=setTimeout(()=>{if(!closed && token===request)overlay.style.opacity='1';},1200);
+          timer=setTimeout(()=>{
+            if (closed || token!==request) return;
+            request++;
+            overlay.style.opacity='1';
+            refresh.disabled=false;
+            grid.textContent='讀取逾時，請重新整理。';
+          },15000);
+          try {
+            await new Promise(done=>setTimeout(done,100));
+            if (closed) return;
+            const sources=await (native ? desktopRecorder.listRustSources(kind) : desktopRecorder.listCaptureSources(kind));
+            if (closed || token!==request) return;
+            grid.replaceChildren(...sources.map(card));
+            if (!sources.length) grid.textContent='找不到可錄製的畫面，請確認視窗已開啟。';
+          } catch(error){
+            if (!closed && token===request) grid.textContent='無法讀取預覽：'+error.message;
+          } finally {
+            clearTimeout(reveal);
+            if (token===request) {
+              clearTimeout(timer);
+              overlay.style.opacity='1';
+              refresh.disabled=false;
+            }
+          }
+        }
+        refresh.onclick=reload;
+        panel.querySelector('[data-cancel]').onclick=()=>{ if(!selecting) close(false); };
+        overlay.onclick=event=>{ if(event.target===overlay && !selecting && overlay.style.opacity!=='0') close(false); };
         overlay.appendChild(panel);
         document.body.appendChild(overlay);
+        reload();
       });
     }
 
@@ -4154,6 +4284,7 @@
     pauseBtn.addEventListener('click', togglePause);
     stopBtn.addEventListener('click', stopRecording);
     newRecordBtn.addEventListener('click', beginNextRecording);
+    if (isAdvanced) installAdvancedControls();
     window.recordingPreferences.initialize(() => editorExportBusy || isRecording || isPreparing || desktopFinalizing);
 
     // 檢查瀏覽器是否支援 WebRTC 螢幕錄影 (getDisplayMedia)

@@ -151,6 +151,7 @@ fn sources(kind: &str) -> Result<()> {
     let values: Vec<_> = if kind == "screen" {
         Monitor::enumerate()?.into_iter().map(|m| Ok(json!({
             "id":format!("monitor:{}",m.as_raw_hmonitor() as usize),
+            "preview":crate::thumbnail::snapshot(m.as_raw_hmonitor() as usize),
             "name":format!("{} · {} × {}",m.device_name()?,m.width()?,m.height()?), "thumbnail":""
         }))).collect::<Result<_>>()?
     } else {

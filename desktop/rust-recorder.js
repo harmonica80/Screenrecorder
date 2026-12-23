@@ -61,7 +61,7 @@ function validateRustOptions(options) {
   };
 }
 async function listRustSources(binary, kind) {
-  const { stdout } = await exec(binary, ['--sources', kind === 'screen' ? 'screen' : 'window'], { windowsHide:true, timeout:15000, maxBuffer:2*1024*1024 });
+  const { stdout } = await exec(binary, ['--sources', kind === 'screen' ? 'screen' : 'window'], { windowsHide:true, timeout:15000, maxBuffer:32*1024*1024 });
   return JSON.parse(stdout.trim()).sources;
 }
 function createRustRecording(binary, ffmpeg, filePath, options, onEvent = () => {}, spawnProcess = spawn) {

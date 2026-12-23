@@ -182,11 +182,21 @@ function registerRecordingHandlers() {
   ipcMain.handle('capture:rust-sources', async (_event, kind) => {
     if (!advancedEdition || process.platform !== 'win32') throw new Error('原生核心需要 Windows 進階版。');
     const sources = await listRustSources(pathForRustBinary(), kind);
-    if (kind !== 'screen') {
-      const thumbnails = await desktopCapturer.getSources({types:['window'],thumbnailSize:{width:320,height:180}});
+    if (kind === 'screen') {
+      for (const source of sources) {
+        const p = source.preview;
+        delete source.preview;
+        source.name = (p?.primary ? '主螢幕 · ' : '螢幕 · ') + source.name.replace(/^.*?(DISPLAY\d+)/i, '$1');
+        if (p?.bgra && p.w>0 && p.h>0 && p.w<=480 && p.h<=300 && p.bgra.length===p.w*p.h*8) {
+          const image = nativeImage.createFromBitmap(Buffer.from(p.bgra,'hex'),{width:p.w,height:p.h});
+          if (!image.isEmpty()) source.thumbnail=image.toDataURL();
+        }
+      }
+    } else {
+      const thumbnails = await desktopCapturer.getSources({types:['window'],thumbnailSize:{width:480,height:300}});
       for (const source of sources) {
         const match = thumbnails.find(item => item.id.split(':')[1] === source.id.split(':')[1]);
-        if (match) source.thumbnail = match.thumbnail.toDataURL();
+        if (match && !match.thumbnail.isEmpty()) source.thumbnail = match.thumbnail.toDataURL();
       }
     }
     return sources;
@@ -208,13 +218,13 @@ function registerRecordingHandlers() {
     const types = kind === 'screen' ? ['screen'] : ['window'];
     const sources = await desktopCapturer.getSources({
       types,
-      thumbnailSize: { width: 320, height: 180 },
+      thumbnailSize: { width: 480, height: 300 },
       fetchWindowIcons: true
     });
     return sources.map(source => ({
       id: source.id,
       name: source.name,
-      thumbnail: source.thumbnail.toDataURL(),
+      thumbnail: source.thumbnail.isEmpty() ? '' : source.thumbnail.toDataURL(),
       appIcon: source.appIcon?.toDataURL() || ''
     }));
   });

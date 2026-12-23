@@ -29,6 +29,9 @@ jobs:
       - run: npm ci
       - run: npm run prepare:advanced
       - run: node --test desktop/*.test.js
+      - name: Verify dynamic settings and source preview in Electron
+        timeout-minutes: 2
+        run: npx --no-install electron desktop/advanced-settings-smoke.cjs
       - name: Verify preview gain in Electron
         timeout-minutes: 2
         run: npx --no-install electron desktop/editor-preview-smoke.cjs
@@ -42,13 +45,13 @@ jobs:
       - name: Verify executable description
         shell: pwsh
         run: |
-          $exe = Get-Item 'release-advanced/Screenrecorder-Pro-Advanced-0.3.0-beta.1-Portable.exe'
+          $exe = Get-Item 'release-advanced/Screenrecorder-Pro-Advanced-0.3.0-beta.2-Portable.exe'
           $actual = $exe.VersionInfo.FileDescription
           $expected = 'Screenrecorder螢幕錄影工具 Windows 免安裝進階版'
           if ($actual -cne $expected) { throw "Unexpected FileDescription: $actual" }
           Write-Host "FileDescription verified: $actual"
       - uses: actions/upload-artifact@v4
         with:
-          name: Screenrecorder-Pro-Advanced-0.3.0-beta.1
+          name: Screenrecorder-Pro-Advanced-0.3.0-beta.2
           path: release-advanced/*.exe
           retention-days: 14

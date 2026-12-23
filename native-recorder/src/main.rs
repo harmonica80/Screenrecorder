@@ -1,3 +1,5 @@
+#[cfg(windows)]
+mod thumbnail;
 mod overlay;
 mod timeline;
 #[cfg(windows)]

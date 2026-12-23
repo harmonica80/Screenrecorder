@@ -12,6 +12,11 @@ const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
   const ffmpeg = path.resolve('vendor/ffmpeg/ffmpeg.exe');
   const sources = await listRustSources(binary,'screen');
   if (!sources.length) throw new Error('Windows CI has no capture display');
+  for (const source of sources) {
+    const p=source.preview;
+    if (!p?.bgra || p.w*p.h*8 !== p.bgra.length || p.w>480 || p.h>300) throw new Error('Missing Rust monitor preview');
+    console.log('Native monitor preview',source.name,p.w,p.h);
+  }
   const folder = path.resolve('native-smoke-output');
   await fs.mkdir(folder,{recursive:true});
   const file = path.join(folder,'smoke.mp4');
