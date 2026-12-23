@@ -7,8 +7,8 @@
   <title>純前端線上螢幕錄影工具 | Local Screen Recorder Pro</title>
   <link rel="stylesheet" href="assets/styles.css">
   <script src="assets/lucide.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/selfie_segmentation.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.2/vision_bundle.js"></script>
+
+
   <script src="assets/camera-effects.js"></script>
   <script src="assets/rvm-matting.js"></script>
   <style>
@@ -609,11 +609,11 @@
                 <input id="virtualPhoto" type="file" accept="image/png,image/jpeg,image/webp" class="mt-1 w-full">
               </label>
               <div id="effectInfo" class="col-span-2 text-xs text-slate-600" role="status" hidden>
-                <span id="effectState"></span> 首次使用可能需連網載入 AI 模型。特效會增加負載，若畫面不順，請選效能優先或原始背景。
+                <span id="effectState"></span> 人像清晰模式使用內建模型，其他模式可能需要連網。特效會增加負載，若畫面不順，請選效能優先或原始背景。
               </div>
               <label class="text-xs text-slate-600">去背品質
                 <select id="segmentationQualitySelect" class="mt-1 w-full bg-white border border-slate-200 rounded-lg p-2 text-slate-700">
-                  <option value="performance">效能優先（快速）</option><option value="quality">品質優先（MediaPipe）</option><option value="rvm" selected>RVM 高品質（預設）</option>
+                  <option value="quality" selected>人像清晰（預設・內建模型）</option><option value="performance">效能優先（快速）</option><option value="rvm">RVM（實驗性）</option>
                 </select>
                 <span id="rvmDiagnostic" role="status" style="display:none; white-space:pre-wrap; overflow-wrap:anywhere; color:#b91c1c; margin-top:6px;"></span>
               </label>
@@ -1472,7 +1472,7 @@
 
     countdownToggle.checked = window.recordingPreferences.storage.getItem('screenRecorderCountdown') !== 'false';
     cameraQualitySelect.value = window.recordingPreferences.storage.getItem('screenRecorderCameraQuality') || 'high';
-    segmentationQualitySelect.value = window.recordingPreferences.storage.getItem('screenRecorderSegmentationQuality') || 'rvm';
+    segmentationQualitySelect.value = window.recordingPreferences.storage.getItem('desktopMatteModeV2') || 'quality';
     countdownSecondsSelect.value = window.recordingPreferences.storage.getItem('screenRecorderCountdownSeconds') || '3';
     countdownSecondsSelect.disabled = !countdownToggle.checked;
     countdownToggle.addEventListener('change', () => {
@@ -1868,7 +1868,7 @@
       webcamEffectCanvas.style.display = hasEffect ? 'block' : 'none';
       webcamContainer.style.background = backgroundEffectSelect.value === 'remove' ? 'transparent' : '#000';
       if (hasEffect && !missing) {
-        initSelfieSegmentation();
+
         startSegmentationLoop();
       } else {
         stopSegmentationLoop();
@@ -1876,7 +1876,8 @@
     }
     backgroundEffectSelect.addEventListener('change', applyBackgroundEffect);
     segmentationQualitySelect.addEventListener('change', () => {
-      window.recordingPreferences.storage.setItem('screenRecorderSegmentationQuality', segmentationQualitySelect.value);
+      window.recordingPreferences.storage.setItem('desktopMatteModeV2', segmentationQualitySelect.value);
+      document.getElementById('rvmDiagnostic').style.display='none';
       if (backgroundEffectSelect.value !== 'none') startSegmentationLoop();
     });
     applyCameraAppearance();
@@ -1890,8 +1891,20 @@
       return `rgba(${r}, ${g}, ${b}, ${alpha})`;
     }
 
-    function initSelfieSegmentation() {
-      if (selfieSegmentation || typeof SelfieSegmentation === 'undefined') return;
+    let selfieScript;
+    async function initSelfieSegmentation() {
+      if (selfieSegmentation) return;
+      if (!window.SelfieSegmentation) {
+        selfieScript ||= new Promise((resolve,reject)=>{
+          const script=document.createElement('script');
+          script.src='https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/selfie_segmentation.js';
+          script.onload=resolve;
+          script.onerror=()=>{selfieScript=null;reject(Error('快速模型載入失敗'));};
+          document.head.appendChild(script);
+        });
+        await selfieScript;
+      }
+      if (selfieSegmentation) return;
       selfieSegmentation = new SelfieSegmentation({
         locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/${file}`
       });
@@ -1899,7 +1912,7 @@
       selfieSegmentation.onResults(results => {
         if (legacyRequestGeneration !== segmentationGeneration) return;
         segmentationMask = results.segmentationMask;
-        renderEffectPreview(results);
+        renderEffectPreview({segmentationMask:results.segmentationMask,image:segmentationFrameCanvas});
         webcamVideo.style.visibility = 'hidden';
         webcamEffectCanvas.style.display = 'block';
         isSegmenting = false;
@@ -1910,15 +1923,12 @@
       if (qualitySegmenter) return qualitySegmenter;
       if (qualitySegmenterReady) return qualitySegmenterReady;
       qualitySegmenterReady = (async () => {
-        const vision = window.Vision;
-        if (!vision?.FilesetResolver || !vision?.ImageSegmenter) {
-          throw new Error('MediaPipe Tasks Vision 載入失敗');
-        }
-        const baseUrl = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.2';
-        const fileset = await vision.FilesetResolver.forVisionTasks(`${baseUrl}/wasm`);
-        const modelAssetPath = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite';
+        const baseUrl = new URL('./assets/person-model/',location.href).href;
+        const vision = await import(baseUrl+'vision_bundle.mjs');
+        const fileset = await vision.FilesetResolver.forVisionTasks(baseUrl+'wasm');
+        const modelAssetPath = baseUrl+'portrait.tflite';
         let lastError;
-        for (const delegate of ['GPU', 'CPU']) {
+        for (const delegate of ['CPU','GPU']) {
           try {
             return await vision.ImageSegmenter.createFromOptions(fileset, {
               baseOptions: { modelAssetPath, delegate },
@@ -1991,7 +2001,11 @@
         rawMaskCtx.clearRect(0, 0, matteWidth, matteHeight);
         rawMaskCtx.drawImage(sourceMask, 0, 0, matteWidth, matteHeight);
         const pixels = rawMaskCtx.getImageData(0, 0, matteWidth, matteHeight).data;
-        getRawAlpha = index => pixels[index * 4] / 255;
+        // Selfie Segmentation returns confidence in alpha. Some backends
+        // return an opaque grayscale mask instead.
+        let channel=results.alphaOnly?3:0;
+        for(let i=3;i<pixels.length;i+=4)if(pixels[i]!==255){channel=3;break;}
+        getRawAlpha = index => pixels[index * 4+channel] / 255;
       }
 
       if (!matteWidth || !matteHeight) throw new Error('人像分割遮罩尺寸無效');
@@ -2008,6 +2022,8 @@
       }
 
       const image = matteMaskCtx.createImageData(matteWidth, matteHeight);
+      const blur=backgroundEffectSelect.value==='blur';
+      const low=blur?0.06:0.22, high=blur?0.45:0.68;
       for (let i = 0; i < count; i++) {
         const raw = Math.max(0, Math.min(1, Number(getRawAlpha(i)) || 0));
         let alpha = raw;
@@ -2015,7 +2031,7 @@
           const previous = matteHistory[i];
           const change = Math.abs(raw - previous);
           // Follow moving edges quickly; smooth small mask changes to reduce shimmer.
-          const currentWeight = change > 0.16 ? 0.78 : 0.42;
+          const currentWeight = change > 0.25 ? 1 : 0.5;
           alpha = previous + (raw - previous) * currentWeight;
         }
         matteHistory[i] = alpha;
@@ -2023,7 +2039,9 @@
         image.data[offset] = 255;
         image.data[offset + 1] = 255;
         image.data[offset + 2] = 255;
-        image.data[offset + 3] = Math.round(alpha * 255);
+        // Keep uncertain hair soft, but don't blur inside the face or clothes.
+        const t=Math.max(0,Math.min(1,(alpha-low)/(high-low)));
+        image.data[offset + 3] = Math.round(255*t*t*(3-2*t));
       }
       matteMaskCtx.putImageData(image, 0, 0);
       return matteMaskCanvas;
@@ -2038,15 +2056,18 @@
         webcamEffectCanvas.width=width;webcamEffectCanvas.height=height;
       }
       const source=results.image||webcamVideo;
-      const matte=results.rvmMatteCanvas||writeStabilizedMatte(results);
-      const foreground=results.rvmForegroundCanvas||source;
+      const matte=results.rvmMatteCanvas ? writeStabilizedMatte({segmentationMask:results.rvmMatteCanvas,alphaOnly:true}) : writeStabilizedMatte(results);
+      const foreground=source;
       try{
         if(gpuCompositor===undefined)gpuCompositor=window.createCameraCompositor();
         if(gpuCompositor)gpuCompositor(webcamEffectCtx,foreground,matte,mode==='image'?backgroundPhoto:source,
           mode==='remove'?0:mode==='blur'?1:2);
       }catch(err){console.warn('WebGL 無法使用，改用 2D 合成',err);gpuCompositor=null;}
       if(!gpuCompositor)renderCamera2D(results,matte);
-      if(!effectReady)effectState.textContent=gpuCompositor?'特效已就緒 · WebGL 2 加速合成。':'特效已就緒 · 2D 合成。';
+      if(!effectReady){
+        const model=results.confidenceMasks?'內建人像模型':results.rvmMatteCanvas?'RVM':'快速模型';
+        effectState.textContent=model+' · '+(gpuCompositor?'WebGL 2 合成。':'2D 合成。');
+      }
       effectReady=true;effectTime=performance.now();
       sendEffectFrame();
     }
@@ -2055,10 +2076,7 @@
       const height = webcamEffectCanvas.height;
       if (!width || !height || backgroundEffectSelect.value === 'none') return;
       const sourceImage = results.image || webcamVideo;
-      if (webcamEffectCanvas.width !== width || webcamEffectCanvas.height !== height) {
-        webcamEffectCanvas.width = width;
-        webcamEffectCanvas.height = height;
-      }
+
       if (personCanvas.width !== width || personCanvas.height !== height) {
         personCanvas.width = width;
         personCanvas.height = height;
@@ -2068,15 +2086,9 @@
       personCtx.globalCompositeOperation = 'source-over';
       personCtx.imageSmoothingEnabled = true;
       personCtx.imageSmoothingQuality = 'high';
-      if (results.rvmMatteCanvas && results.rvmForegroundCanvas) {
-        personCtx.drawImage(results.rvmForegroundCanvas, 0, 0, width, height);
-        personCtx.globalCompositeOperation = 'destination-in';
-        personCtx.drawImage(results.rvmMatteCanvas, 0, 0, width, height);
-      } else {
-        personCtx.drawImage(matte, 0, 0, width, height);
-        personCtx.globalCompositeOperation = 'source-in';
-        personCtx.drawImage(sourceImage, 0, 0, width, height);
-      }
+      personCtx.drawImage(matte, 0, 0, width, height);
+      personCtx.globalCompositeOperation = 'source-in';
+      personCtx.drawImage(sourceImage, 0, 0, width, height);
       personCtx.globalCompositeOperation = 'source-over';
 
       if (backgroundEffectSelect.value === 'image') {
@@ -2123,7 +2135,7 @@
             console.warn('RVM 無法啟動，改用 MediaPipe 多類別模型：', error);
           }
         }
-        if ((segmentationQualitySelect.value === 'quality' || rvmMattingFailed) && !qualitySegmentationFailed) {
+        if ((segmentationQualitySelect.value === 'quality' || (segmentationQualitySelect.value === 'rvm' && rvmMattingFailed)) && !qualitySegmentationFailed) {
           const snapshot = captureSegmentationFrame();
           if (!snapshot) return;
           try {
@@ -2149,12 +2161,17 @@
           }
           if (generation !== segmentationGeneration || backgroundEffectSelect.value === 'none') return;
           legacyRequestGeneration = generation;
-          await selfieSegmentation.send({ image: snapshot.frame });
+          await initSelfieSegmentation();
+          if(generation!==segmentationGeneration)return;
+          await selfieSegmentation.send({ image: snapshot.input });
           return;
         }
 
         legacyRequestGeneration = generation;
-        await selfieSegmentation.send({ image: webcamVideo });
+        await initSelfieSegmentation();
+          if(generation!==segmentationGeneration)return;
+        const fast=captureSegmentationFrame();
+        if(fast)await selfieSegmentation.send({ image: fast.input });
       } catch (error) {
         console.warn('人像分割處理失敗', error);
         if (generation === segmentationGeneration) {
@@ -2860,7 +2877,7 @@
         // 2. 獲取攝影機 (如果開啟)
         if (cameraToggle.checked) {
           if (!cameraStream) await startCameraPreview(true);
-          if (backgroundEffectSelect.value !== 'none') initSelfieSegmentation();
+
         } else {
           webcamContainer.style.display = 'none';
         }

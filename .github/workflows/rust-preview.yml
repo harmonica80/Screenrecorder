@@ -28,6 +28,20 @@ jobs:
           Copy-Item native-recorder/target/x86_64-pc-windows-msvc/release/screenrecorder-native.exe vendor/native/
           & vendor/native/screenrecorder-native.exe --version
       - run: npm ci
+      - name: Bundle pinned offline portrait engine and fetch test-only portrait
+        shell: pwsh
+        run: |
+          npm install --prefix .model-tools --no-audit --no-fund --ignore-scripts --no-save @mediapipe/tasks-vision@0.10.14
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $pkg = '.model-tools/node_modules/@mediapipe/tasks-vision'
+          $out = 'assets/person-model'
+          New-Item -ItemType Directory -Force $out
+          Copy-Item "$pkg/vision_bundle.mjs" $out
+          Copy-Item "$pkg/wasm" $out -Recurse
+          Invoke-WebRequest 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite' -OutFile "$out/portrait.tflite" -MaximumRetryCount 3
+          Invoke-WebRequest 'https://raw.githubusercontent.com/google-ai-edge/mediapipe/master/LICENSE' -OutFile "$out/LICENSE.txt" -MaximumRetryCount 3
+          Invoke-WebRequest 'https://raw.githubusercontent.com/scikit-image/scikit-image/v0.21.0/skimage/data/astronaut.png' -OutFile '.portrait-test.png' -MaximumRetryCount 3
+          if ((git hash-object --no-filters .portrait-test.png) -ne '834cda0012478c5edc8d43bade96d315dedeaab4') { throw 'Incorrect portrait fixture' }
       - run: npm run prepare:advanced
       - run: node --test desktop/*.test.js
       - name: Verify dynamic settings and source preview in Electron
@@ -46,7 +60,7 @@ jobs:
       - name: Verify executable description
         shell: pwsh
         run: |
-          $exe = Get-Item 'release-advanced/Screenrecorder-Pro-Advanced-0.3.0-beta.4-Portable.exe'
+          $exe = Get-Item 'release-advanced/Screenrecorder-Pro-Advanced-0.3.0-beta.5-Portable.exe'
           if ($exe.Length -lt 1MB) { throw "Incomplete executable" }
           Write-Host "EXE $($exe.Name) $($exe.Length) SHA256 $((Get-FileHash $exe.FullName).Hash)"
           $actual = $exe.VersionInfo.FileDescription
@@ -55,6 +69,6 @@ jobs:
           Write-Host "FileDescription verified: $actual"
       - uses: actions/upload-artifact@v4
         with:
-          name: Screenrecorder-Pro-Advanced-0.3.0-beta.4
+          name: Screenrecorder-Pro-Advanced-0.3.0-beta.5
           path: release-advanced/*.exe
           retention-days: 14

@@ -41,6 +41,35 @@ async function run() {
   renderCamera2D({image:red,rvmForegroundCanvas:red,rvmMatteCanvas:clear},clear);
   check(webcamEffectCtx.getImageData(1,1,1,1).data[2]>230,'2D virtual backdrop');
   backgroundPhoto=null;
+  check(segmentationQualitySelect.value==='quality','default portrait model');
+  const photo=new Image();
+  photo.src='./.portrait-test.png';
+  await photo.decode();
+  const segmenter=await initializeQualitySegmenter();
+  const portrait=segmenter.segmentForVideo(photo,1);
+  try{
+    check(portrait.confidenceMasks.length===6,'six portrait categories');
+    const w=webcamEffectCanvas.width=photo.naturalWidth;
+    const h=webcamEffectCanvas.height=photo.naturalHeight;
+    const pixel=(ctx,x,y)=>ctx.getImageData(x,y,1,1).data;
+    const original=tile('black');original.width=w;original.height=h;
+    const ref=original.getContext('2d');ref.drawImage(photo,0,0);
+    for(const mode of ['remove','blur']){
+      choose(backgroundEffectSelect,mode);
+      const mask=writeStabilizedMatte(portrait);
+      renderCamera2D({image:photo},mask);
+      const face=pixel(webcamEffectCtx,225,110);
+      const suit=pixel(webcamEffectCtx,190,300);
+      const wall=pixel(webcamEffectCtx,440,40);
+      const before=pixel(ref,225,110);
+      check(face[3]>=250 && before.slice(0,3).every((v,i)=>Math.abs(v-face[i])<=3),'original face '+mode+' '+face);
+      if(mode==='remove')check(wall[3]<20 && suit[3]>235,'portrait alpha '+wall+' '+suit);
+      if(draw){
+        draw(target,original,mask,original,mode==='remove'?0:1);
+        check(pixel(target,3,1)[3]>240,'GPU face alpha');
+      }
+    }
+  }finally{portrait.close();}
   choose(backgroundEffectSelect,'none');
   choose(nativeRate,'custom');
   check(!visible(advancedQuality)&&visible(nativeMbps),'custom rate');
@@ -75,7 +104,7 @@ async function run() {
   await waitForImage();
   document.querySelector('#desktopSourcePicker [data-grid] button').click();
   check(await result && window.picked===window.expected && window.loads===2,'source id and reload');
-  return 'Advanced control matrix and native monitor preview passed';
+  return 'Offline portrait segmentation, face RGB, suit and background alpha passed. Advanced control matrix and native monitor preview passed';
 }
 app.whenReady().then(async()=>{
   const sources=await listRustSources(path.resolve('vendor/native/screenrecorder-native.exe'),'screen');
@@ -91,7 +120,7 @@ app.whenReady().then(async()=>{
   const html=fs.readFileSync('index.html','utf8').replace(/<script src="https:[^"]+"><\/script>/g,'').replace('<head>',()=>'<head>'+bridge);
   fs.writeFileSync(temp,html);
   const win=new BrowserWindow({show:false,width:1440,height:960,webPreferences:{backgroundThrottling:false}});
-  win.webContents.on('console-message',(_e,d)=>console.log(d.message));
+  win.webContents.on('console-message',(_e,d,message)=>console.log(message||d.message||d));
   await win.loadFile(temp);
   console.log(await win.webContents.executeJavaScript('('+run.toString()+')()'));
   app.exit(0);
