@@ -42,6 +42,7 @@ contextBridge.exposeInMainWorld('desktopRecorderBridge', {
   chooseRecordingFolder: () => ipcRenderer.invoke('settings:choose-folder'),
   clearRecordingFolder: () => ipcRenderer.invoke('settings:clear-folder'),
   listRustSources: kind => ipcRenderer.invoke('capture:rust-sources', kind),
+  sendCameraFrame: bytes => ipcRenderer.invoke('recording:camera-frame', bytes),
   startRustRecording: () => ipcRenderer.invoke('recording:rust-start'),
   pauseRustRecording: value => ipcRenderer.invoke('recording:rust-pause', value),
   onRustEvent: callback => {

@@ -42,4 +42,26 @@ const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
     if (events.some(e=>e.event==='warning'||e.event==='error')) throw new Error('Capture reported a warning/error');
     console.log('Native WGC capture, pause/resume, MP4 mux and full video decode passed.');
   } finally { await recording.cancel(); }
+  const overlayFile=path.join(folder,'camera.mp4');
+  let timer;
+  const overlay=createRustRecording(binary,ffmpeg,overlayFile,{
+    source:sources[0].id,format:'mp4',codec:'h264',quality:'small',software:true,fps:24,
+    camera:{processed:true,device:'processed',shape:'square',x:0,y:0,width:0.2,aspect:1}
+  }, event=>{
+    if(event.event!=='cameraSize')return;
+    const bytes=Buffer.alloc(event.width*event.height*4);
+    for(let i=0;i<bytes.length;i+=4){bytes[i+1]=255;bytes[i+3]=255;}
+    timer=setInterval(()=>overlay.cameraFrame(bytes),100);
+  });
+  try{
+    const ready=await overlay.ready;
+    if(!ready.camera)throw Error('No camera');
+    await delay(650);
+    await overlay.pause(true);await delay(200);await overlay.pause(false);
+    await delay(650);
+    await overlay.finalize();
+    const {stdout}=await exec(ffmpeg,['-v','error','-i',overlayFile,'-frames:v','1','-vf','crop=8:8:4:4,scale=1:1','-pix_fmt','rgb24','-f','rawvideo','pipe:1'],{encoding:'buffer',windowsHide:true});
+    if(stdout.length!==3||stdout[0]>60||stdout[1]<180||stdout[2]>60)throw Error('Camera layer missing in decoded MP4');
+    console.log('Processed camera pipe, pause/resume and decoded overlay passed.');
+  }finally{clearInterval(timer);await overlay.cancel();}
 })().catch(error=>{ console.error(error); process.exitCode=1; });

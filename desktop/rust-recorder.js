@@ -20,8 +20,9 @@ function validateScene({fps = 30, mbps = null, camera, watermark}) {
     throw new Error('請選擇支援的幀率及 1～50 Mbps 位元率。');
   const scene = {fps, mbps};
   if (camera) {
+    if (camera.processed === true) scene.processedCamera = true;
     if (typeof camera.device !== 'string' || !camera.device.trim() || camera.device.length > 512 || /[:\r\n\0]/.test(camera.device)) throw new Error('請選擇有效的 Windows 攝影機。');
-    scene.camera = { device:camera.device, x:fraction(camera.x), y:fraction(camera.y),
+    scene.camera = { ...(scene.processedCamera ? {processed:true} : {}), device:camera.device, x:fraction(camera.x), y:fraction(camera.y),
       width:fraction(camera.width,1,0.001), aspect:fraction(camera.aspect,5,0.2),
       shape:['rounded','circle','square'].includes(camera.shape) ? camera.shape : 'square',
       decoration:camera.decoration ? validateLayer(camera.decoration) : null };
@@ -91,11 +92,16 @@ function createRustRecording(binary, ffmpeg, filePath, options, onEvent = () => 
   });
   child.stderr.on('data', data => { stderr = (stderr + data).slice(-4000); });
   child.stdin.on('error', err => { error ||= err; readyReject(err); });
+  let frameBytes = 0, sending = false;
   const reader = createInterface({ input:child.stdout });
   reader.on('line', line => {
     let event;
     try { event = JSON.parse(line); } catch { return; }
     lastEvent = Date.now();
+    if (event.event === 'cameraSize' && config.processedCamera) {
+      const size = event.width * event.height * 4;
+      if (Number.isSafeInteger(size) && size > 0 && size <= 8388608) frameBytes = size;
+    }
     if (event.event === 'ready') readyResolve(event);
     if (event.event === 'error') { error = new Error(event.message + recovery()); readyReject(error); }
     if (event.event === 'finished') finished = event;
@@ -118,6 +124,18 @@ function createRustRecording(binary, ffmpeg, filePath, options, onEvent = () => 
   child.stdin.write(JSON.stringify(config) + '\n');
   return {
     ready,
+    async cameraFrame(bytes) {
+      if (ended || stopping || sending || !frameBytes || !(bytes instanceof Uint8Array) ||
+          bytes.byteLength !== frameBytes || !child.stdin.writable) return false;
+      sending = true;
+      try {
+        // One write keeps control commands outside the binary payload.
+        const packet = Buffer.allocUnsafe(frameBytes + 6);
+        packet.write('frame\n');
+        packet.set(bytes, 6);
+        return await new Promise(resolve => child.stdin.write(packet, err => resolve(!err)));
+      } finally { sending = false; }
+    },
     async pause(value) {
       if (ended || stopping || pauseWaiter) throw new Error('錄影狀態正在變更，請稍候。');
       await new Promise((resolve, reject) => {

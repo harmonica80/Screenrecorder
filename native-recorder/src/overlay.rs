@@ -183,6 +183,14 @@ impl Watermark {
     }
 }
 pub fn paint_camera(out: &mut [u8], stride: usize, src: &[u8], r: Rect, shape: &str) {
+    paint_pixels(out, stride, src, r, shape, false);
+}
+
+pub fn paint_rgba_camera(out: &mut [u8], stride: usize, src: &[u8], r: Rect, shape: &str) {
+    paint_pixels(out, stride, src, r, shape, true);
+}
+
+fn paint_pixels(out: &mut [u8], stride: usize, src: &[u8], r: Rect, shape: &str, rgba: bool) {
     let radius = match shape {
         "circle" => r.h.min(r.w) / 2,
         "rounded" => 18.min(r.h.min(r.w) / 2),
@@ -194,7 +202,16 @@ pub fn paint_camera(out: &mut [u8], stride: usize, src: &[u8], r: Rect, shape: &
         let start = (y * r.w + inset) * 4;
         let dst = ((y + r.y) * stride + r.x + inset) * 4;
         let len = (r.w - 2 * inset) * 4;
-        out[dst..dst + len].copy_from_slice(&src[start..start + len]);
+        if !rgba {
+            out[dst..dst + len].copy_from_slice(&src[start..start + len]);
+            continue;
+        }
+        for (d, s) in out[dst..dst+len].chunks_exact_mut(4).zip(src[start..start+len].chunks_exact(4)) {
+            let alpha = u32::from(s[3]);
+            for c in 0..3 {
+                d[c] = ((u32::from(s[2-c])*alpha + u32::from(d[c])*(255-alpha)+127)/255) as u8;
+            }
+        }
     }
 }
 
@@ -304,4 +321,12 @@ mod tests {
         assert_eq!(frame[(50 * 100 + 80) * 4 + 1], 255);
         assert_eq!(frame[(20 * 100 + 60) * 4], 0);
     }
+}
+
+#[test]
+fn camera_rgba_keeps_desktop_under_transparency() {
+    let mut desktop = [11, 22, 33, 255, 11, 22, 33, 255, 0, 0, 0, 255];
+    paint_rgba_camera(&mut desktop, 3, &[88,99,88,0, 255,0,0,255, 0,255,0,128],
+        Rect{x:0,y:0,w:3,h:1}, "square");
+    assert_eq!(desktop, [11,22,33,255, 0,0,255,255, 0,128,0,255]);
 }

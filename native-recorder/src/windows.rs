@@ -39,6 +39,8 @@ struct Config {
     #[serde(default)]
     camera: Option<Camera>,
     #[serde(default)]
+    processed_camera: bool,
+    #[serde(default)]
     watermark: Option<Mark>,
     source: String,
     output: PathBuf,
@@ -345,7 +347,8 @@ impl Drop for EncoderProcess {
 // DirectShow runs in a dedicated process. Drain continuously, even while paused,
 // and retain only the latest frame so stale camera frames cannot accumulate.
 struct CameraFeed {
-    _process: EncoderProcess,
+    _process: Option<EncoderProcess>,
+    processed: bool,
     latest: Arc<Mutex<Option<(Instant, Arc<Vec<u8>>)>>>,
     rect: Rect,
     shape: String,
@@ -390,7 +393,8 @@ impl CameraFeed {
             thread::sleep(Duration::from_millis(20));
         }
         Ok(Self {
-            _process: process,
+            _process: Some(process),
+            processed: false,
             latest,
             rect,
             shape: camera.shape,
@@ -404,7 +408,11 @@ impl CameraFeed {
         if at.elapsed() > Duration::from_secs(4) {
             return false;
         }
-        paint_camera(output, width, &bytes, self.rect, &self.shape);
+        if self.processed {
+            crate::overlay::paint_rgba_camera(output, width, &bytes, self.rect, &self.shape);
+        } else {
+            paint_camera(output, width, &bytes, self.rect, &self.shape);
+        }
         if let Some(sprite) = &self.decoration {
             sprite.paint(output, width);
         }
@@ -508,11 +516,52 @@ fn record(mut config: Config) -> Result<()> {
         .take()
         .map(|m| m.prepare(width as usize, height as usize))
         .transpose()?;
-    let camera = config
-        .camera
-        .take()
-        .map(|c| CameraFeed::open(&config, c, width as usize, height as usize, &work))
-        .transpose()?;
+    // Only the camera travels over stdin. Screen pixels stay in the native core.
+    // Start the command reader before waiting for the first processed frame.
+    let slot = Arc::new(Mutex::new(None));
+    let mut frame_len = 0;
+    let camera = if let Some(c) = config.camera.take() {
+        if config.processed_camera {
+            let rect = c.rect(width as usize, height as usize);
+            frame_len = rect.w * rect.h * 4;
+            if frame_len > 4 * 2097152 {
+                return Err("特效攝影機超過 209 萬像素，請縮小子母畫面。".into());
+            }
+            let decoration = c.decoration.map(|t| t.sprite(rect)).transpose()?;
+            emit(json!({"event":"cameraSize","width":rect.w,"height":rect.h}));
+            Some(CameraFeed { _process: None, processed: true, latest: slot.clone(),
+                rect, shape: c.shape, decoration })
+        } else {
+            Some(CameraFeed::open(&config, c, width as usize, height as usize, &work)?)
+        }
+    } else { None };
+    let (commands, received) = mpsc::channel();
+    let incoming = slot.clone();
+    thread::spawn(move || {
+        let stdin = io::stdin();
+        let mut input = stdin.lock();
+        loop {
+            let mut line = String::new();
+            match input.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+            if frame_len > 0 && line == "frame\n" {
+                let mut bytes = vec![0; frame_len];
+                if input.read_exact(&mut bytes).is_err() { break; }
+                *incoming.lock().unwrap() = Some((Instant::now(), Arc::new(bytes)));
+            } else if commands.send(line).is_err() { break; }
+        }
+    });
+    if frame_len > 0 {
+        let started = Instant::now();
+        while slot.lock().unwrap().is_none() {
+            if started.elapsed() > Duration::from_secs(15) {
+                return Err("未取得攝影機特效，請檢查模型載入與預覽，或改用原始背景。".into());
+            }
+            thread::sleep(Duration::from_millis(15));
+        }
+    }
     let mbps = config.mbps;
     let temp_video = work.join("video.mkv");
     let log = File::create(work.join("encoder.log"))?;
@@ -658,20 +707,6 @@ fn record(mut config: Config) -> Result<()> {
     });
     // Commands remain responsive even if the encoder is busy. EOF stops and saves.
     let command_clock = clock.clone();
-    let (commands, received) = mpsc::channel();
-    thread::spawn(move || {
-        let stdin = io::stdin();
-        for line in stdin.lock().lines() {
-            match line {
-                Ok(line) => {
-                    if commands.send(line).is_err() {
-                        break;
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-    });
     loop {
         if failure.lock().unwrap().is_some() || capture.is_finished() {
             break;

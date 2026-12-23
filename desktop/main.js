@@ -210,6 +210,10 @@ function registerRecordingHandlers() {
     try { return await recording.live.ready; }
     catch (error) { await closeActiveRecording(); throw error; }
   });
+  ipcMain.handle('recording:camera-frame', (event, bytes) => {
+    if (event.sender !== mainWindow?.webContents || !activeRecording?.rustOptions?.processedCamera) return false;
+    return activeRecording.live?.cameraFrame(bytes) ?? false;
+  });
   ipcMain.handle('recording:rust-pause', async (_event, value) => {
     if (!activeRecording?.rustOptions || !activeRecording.live) throw new Error('原生錄影尚未開始。');
     await activeRecording.live.pause(!!value);
@@ -248,7 +252,8 @@ function registerRecordingHandlers() {
     if (options.engine === 'rust') {
       if (!advancedEdition || process.platform !== 'win32') throw new Error('原生核心需要 Windows 進階版。');
       await fs.access(pathForRustBinary());
-      if (options.camera) options.camera.device = await resolveCamera(pathForNativeBinary(), options.camera.device);
+      if (options.camera?.processed === true) options.camera.device = 'processed';
+      else if (options.camera) options.camera.device = await resolveCamera(pathForNativeBinary(), options.camera.device);
       rustOptions = validateRustOptions({...options,source:selectedCapture?.id});
       selectedCapture = null;
     }

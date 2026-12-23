@@ -9,6 +9,7 @@
   <script src="assets/lucide.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/selfie_segmentation.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.2/vision_bundle.js"></script>
+  <script src="assets/camera-effects.js"></script>
   <script src="assets/rvm-matting.js"></script>
   <style>
     .mode-hidden, #advancedOutputSettings [hidden], #editorEncodingOptions[hidden] { display:none !important }
@@ -348,7 +349,7 @@
               <label hidden id="nativeCustomRow">自訂 <input id="nativeMbps" style="width:60px" type="number" min="1" max="50" step="1" value="20"> Mbps（1～50）</label>
             </div>
             <p id="nativeEstimate" style="font-size:12px;color:#4338ca"></p>
-            <p style="font-size:12px;margin-top:6px">支援螢幕或視窗、即時儲存 MP4／MKV、系統音訊及預設麥克風。請在錄影前拖曳子母畫面並設定姓名牌與浮水印。錄製期間位置固定，不顯示即時預覽。攝影機以 Windows 原生裝置預設格式擷取，最高合成 30 fps。AI 背景、框選範圍與 WebM 請改用相容模式。音訊暫存每小時每個立體聲來源約需 0.7 GB。</p>
+            <p style="font-size:12px;margin-top:6px">支援螢幕或視窗、即時儲存 MP4／MKV、系統音訊及預設麥克風。請在錄影前拖曳子母畫面並設定姓名牌與浮水印。錄製期間位置固定，不顯示即時預覽。原始背景使用 Windows 原生攝影機。背景特效僅處理攝影機畫面，會增加運算負擔。框選範圍與 WebM 請使用相容模式。音訊暫存每小時每個立體聲來源約需 0.7 GB。</p>
           </div>
           <label style="display:block;margin-bottom:8px">錄影方式 <select id="advancedRecordingMode"><option value="direct">即時儲存所選格式（預設）</option><option value="post">先錄 WebM，停止後再轉檔</option></select></label>
           <label>錄影／輸出格式 <select id="advancedFormat"><option value="mp4">MP4</option><option value="mkv">MKV</option><option value="webm">WebM（即時錄影保留原編碼）</option></select></label>
@@ -601,9 +602,15 @@
               </label>
               <label class="text-xs text-slate-600">背景效果
                 <select id="backgroundEffectSelect" class="mt-1 w-full bg-white border border-slate-200 rounded-lg p-2 text-slate-700">
-                  <option value="none" selected>原始背景</option><option value="blur">模糊背景</option><option value="remove">自動去背</option>
+                  <option value="none" selected>原始背景</option><option value="blur">模糊背景</option><option value="remove">自動去背</option><option value="image">自訂虛擬背景</option>
                 </select>
               </label>
+              <label id="virtualPhotoRow" hidden class="col-span-2 text-xs text-slate-600">選擇背景圖片（JPG、PNG 或 WebP）
+                <input id="virtualPhoto" type="file" accept="image/png,image/jpeg,image/webp" class="mt-1 w-full">
+              </label>
+              <div id="effectInfo" class="col-span-2 text-xs text-slate-600" role="status" hidden>
+                <span id="effectState"></span> 首次使用可能需連網載入 AI 模型。特效會增加負載，若畫面不順，請選效能優先或原始背景。
+              </div>
               <label class="text-xs text-slate-600">去背品質
                 <select id="segmentationQualitySelect" class="mt-1 w-full bg-white border border-slate-200 rounded-lg p-2 text-slate-700">
                   <option value="performance">效能優先（快速）</option><option value="quality">品質優先（MediaPipe）</option><option value="rvm" selected>RVM 高品質（預設）</option>
@@ -1156,7 +1163,8 @@
       if (!cameraToggle.checked || !isCameraVisible) return null;
       const track=cameraStream?.getVideoTracks()[0];
       if (!track?.label || track.readyState!=='live') throw new Error('請先開啟攝影機並確認預覽。');
-      if (backgroundEffectSelect.value!=='none') throw new Error('Rust 尚不支援背景特效，請先關閉特效或使用相容模式。');
+      const processed=backgroundEffectSelect.value!=='none';
+
       const parent=previewContainer.getBoundingClientRect();
       const box=webcamContainer.getBoundingClientRect();
       if (!parent.width || !parent.height || !box.width || !box.height) throw new Error('請先確認攝影機位置。');
@@ -1178,7 +1186,7 @@
         paintNameplate(context,0,0,c.width,c.height,shape==='circle');
         decoration=nativeTexture(c);
       }
-      return {device:track.label,shape,aspect,decoration,
+      return {device:track.label,processed,shape,aspect,decoration,
         x:ratio((box.left-parent.left)/parent.width),y:ratio((box.top-parent.top)/parent.height),width:ratio(box.width/parent.width)};
     }
 
@@ -1200,18 +1208,18 @@
       const editorOptions = byId('editorEncodingOptions');
       const aux = byId('advancedOutputSettings');
       const hide = (el,off) => el.classList.toggle('mode-hidden',off);
-      let previousNative = false, savedFormat, savedSurface, savedEffect;
+      let previousNative = false, savedFormat, savedSurface;
       function sync() {
         const native = recordingEngine.value === 'rust';
         if (native !== previousNative) {
           if (native) {
             savedFormat = advancedFormat.value;
             savedSurface = displaySurfaceMode.value;
-            savedEffect = backgroundEffectSelect.value;
+
           } else {
             if (savedFormat === 'webm' && advancedFormat.value === 'mp4') advancedFormat.value='webm';
             if (savedSurface === 'region' && displaySurfaceMode.value === 'window') displaySurfaceMode.value='region';
-            if (savedEffect) backgroundEffectSelect.value=savedEffect;
+
           }
           previousNative = native;
           if (!native && cameraStream) applyBackgroundEffect();
@@ -1221,10 +1229,7 @@
         if (native) {
           if (advancedFormat.value === 'webm') advancedFormat.value='mp4';
           if (displaySurfaceMode.value === 'region') displaySurfaceMode.value='window';
-          if (backgroundEffectSelect.value !== 'none') {
-            backgroundEffectSelect.value='none';
-            applyBackgroundEffect();
-          }
+
         }
         const format = advancedFormat.value;
         const web = format === 'webm';
@@ -1240,9 +1245,11 @@
         hide(capture,native);
         hide(micDeviceSelect,native);
         micDeviceSelect.previousElementSibling.textContent=native?'使用 Windows 預設麥克風':'加入您的語音旁白解說';
-        hide(row(cameraQualitySelect).parentElement,native);
-        hide(row(backgroundEffectSelect),native);
-        hide(row(segmentationQualitySelect),native || backgroundEffectSelect.value==='none');
+        const effect=backgroundEffectSelect.value;
+        hide(row(cameraQualitySelect).parentElement,native && effect==='none');
+        byId('virtualPhotoRow').hidden=effect!=='image';
+        byId('effectInfo').hidden=effect==='none';
+        hide(row(segmentationQualitySelect),effect==='none');
         hide(row(cameraBorderWidthSelect),cameraBorderSelect.value==='none');
         hide(codec,web);
         advancedCodec.disabled=web;
@@ -1282,6 +1289,10 @@
       sync();
     }
     if (isAdvanced) desktopRecorder.onRustEvent(event => {
+      if (event.event === 'cameraSize' && isPreparing && cameraStream && backgroundEffectSelect.value!=='none') {
+        cameraTarget={width:event.width,height:event.height};
+        sendEffectFrame();
+      }
       if (event.event === 'progress' && rustRecording) {
         encodingStatus.textContent = nativeSummary + ' · 已錄製 ' + Math.floor(event.seconds) + ' 秒';
       }
@@ -1811,13 +1822,52 @@
       webcamContainer.style.visibility = isCameraVisible ? 'visible' : 'hidden';
       cameraVisibilityBtn.textContent = isCameraVisible ? '隱藏畫面' : '顯示畫面';
     });
+    let backgroundPhoto=null, photoGeneration=0, effectReady=false, effectTime=0;
+    let cameraTarget=null, sendingFrame=false, gpuCompositor;
+    const effectState=document.getElementById('effectState');
+    const virtualPhoto=document.getElementById('virtualPhoto');
+    const packetCanvas=document.createElement('canvas');
+    const packetCtx=packetCanvas.getContext('2d',{willReadFrequently:true});
+    async function sendEffectFrame(){
+      if (!cameraTarget || sendingFrame || !effectReady || performance.now()-effectTime>3000) return;
+      sendingFrame=true;
+      try {
+        const {width:w,height:h}=cameraTarget;
+        if(packetCanvas.width!==w || packetCanvas.height!==h){packetCanvas.width=w;packetCanvas.height=h;}
+        packetCtx.clearRect(0,0,w,h);
+        drawImageCover(packetCtx,webcamEffectCanvas,0,0,w,h);
+        await desktopRecorder.sendCameraFrame(new Uint8Array(packetCtx.getImageData(0,0,w,h).data.buffer));
+      } catch(error){console.warn('特效畫面傳輸失敗',error);}
+      finally {sendingFrame=false;}
+    }
+    virtualPhoto.addEventListener('change',async()=>{
+      const id=++photoGeneration, file=virtualPhoto.files[0];
+      backgroundPhoto?.close();
+      backgroundPhoto=null;
+      applyBackgroundEffect();
+      if (!file) return;
+      try {
+        if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>20*1024*1024) throw Error();
+        const image=await createImageBitmap(file);
+        if(id!==photoGeneration){image.close();return;}
+        if(image.width*image.height>40000000){image.close();throw Error();}
+        backgroundPhoto=image;
+        applyBackgroundEffect();
+      }catch{
+        if(id===photoGeneration){virtualPhoto.value='';effectState.textContent='請選擇有效圖片（20 MB、4000 萬像素以內）。';}
+      }
+    });
     function applyBackgroundEffect() {
       const hasEffect = backgroundEffectSelect.value !== 'none';
-      const hasProcessedFrame = webcamEffectCanvas.width > 0 && webcamEffectCanvas.height > 0;
-      webcamVideo.style.visibility = hasEffect && hasProcessedFrame ? 'hidden' : 'visible';
-      webcamEffectCanvas.style.display = hasEffect && hasProcessedFrame ? 'block' : 'none';
+      effectReady=false;
+      const missing=backgroundEffectSelect.value==='image' && !backgroundPhoto;
+      effectState.textContent=missing?'請先選擇圖片。':cameraStream?'正在準備特效…':'開啟攝影機可預覽效果。';
+      webcamEffectCtx.clearRect(0,0,webcamEffectCanvas.width,webcamEffectCanvas.height);
+
+      webcamVideo.style.visibility = hasEffect ? 'hidden' : 'visible';
+      webcamEffectCanvas.style.display = hasEffect ? 'block' : 'none';
       webcamContainer.style.background = backgroundEffectSelect.value === 'remove' ? 'transparent' : '#000';
-      if (hasEffect) {
+      if (hasEffect && !missing) {
         initSelfieSegmentation();
         startSegmentationLoop();
       } else {
@@ -1980,8 +2030,29 @@
     }
 
     function renderEffectPreview(results) {
-      const width = webcamVideo.videoWidth;
-      const height = webcamVideo.videoHeight;
+      const mode=backgroundEffectSelect.value;
+      if(mode==='none'||(mode==='image'&&!backgroundPhoto)||!cameraStream) return;
+      const width=webcamVideo.videoWidth, height=webcamVideo.videoHeight;
+      if(!width||!height)return;
+      if(webcamEffectCanvas.width!==width||webcamEffectCanvas.height!==height){
+        webcamEffectCanvas.width=width;webcamEffectCanvas.height=height;
+      }
+      const source=results.image||webcamVideo;
+      const matte=results.rvmMatteCanvas||writeStabilizedMatte(results);
+      const foreground=results.rvmForegroundCanvas||source;
+      try{
+        if(gpuCompositor===undefined)gpuCompositor=window.createCameraCompositor();
+        if(gpuCompositor)gpuCompositor(webcamEffectCtx,foreground,matte,mode==='image'?backgroundPhoto:source,
+          mode==='remove'?0:mode==='blur'?1:2);
+      }catch(err){console.warn('WebGL 無法使用，改用 2D 合成',err);gpuCompositor=null;}
+      if(!gpuCompositor)renderCamera2D(results,matte);
+      if(!effectReady)effectState.textContent=gpuCompositor?'特效已就緒 · WebGL 2 加速合成。':'特效已就緒 · 2D 合成。';
+      effectReady=true;effectTime=performance.now();
+      sendEffectFrame();
+    }
+    function renderCamera2D(results,matte) {
+      const width = webcamEffectCanvas.width;
+      const height = webcamEffectCanvas.height;
       if (!width || !height || backgroundEffectSelect.value === 'none') return;
       const sourceImage = results.image || webcamVideo;
       if (webcamEffectCanvas.width !== width || webcamEffectCanvas.height !== height) {
@@ -2002,13 +2073,15 @@
         personCtx.globalCompositeOperation = 'destination-in';
         personCtx.drawImage(results.rvmMatteCanvas, 0, 0, width, height);
       } else {
-        personCtx.drawImage(writeStabilizedMatte(results), 0, 0, width, height);
+        personCtx.drawImage(matte, 0, 0, width, height);
         personCtx.globalCompositeOperation = 'source-in';
         personCtx.drawImage(sourceImage, 0, 0, width, height);
       }
       personCtx.globalCompositeOperation = 'source-over';
 
-      if (backgroundEffectSelect.value === 'blur') {
+      if (backgroundEffectSelect.value === 'image') {
+        drawImageCover(webcamEffectCtx,backgroundPhoto,0,0,width,height);
+      } else if (backgroundEffectSelect.value === 'blur') {
         webcamEffectCtx.save();
         webcamEffectCtx.filter = 'blur(18px)';
         webcamEffectCtx.drawImage(sourceImage, -18, -18, width + 36, height + 36);
@@ -2018,7 +2091,7 @@
     }
 
     async function updateSegmentation() {
-      if (backgroundEffectSelect.value === 'none' || !selfieSegmentation || isSegmenting || webcamVideo.readyState < 2) return;
+      if (backgroundEffectSelect.value === 'none' || (backgroundEffectSelect.value==='image'&&!backgroundPhoto) || isSegmenting || webcamVideo.readyState < 2) return;
       isSegmenting = true;
       const generation = segmentationGeneration;
       try {
@@ -2083,10 +2156,11 @@
         legacyRequestGeneration = generation;
         await selfieSegmentation.send({ image: webcamVideo });
       } catch (error) {
-        console.warn('人像分割處理失敗，暫時回復原始畫面：', error);
+        console.warn('人像分割處理失敗', error);
         if (generation === segmentationGeneration) {
-          webcamVideo.style.visibility = 'visible';
-          webcamEffectCanvas.style.display = 'none';
+          effectReady=false;
+          effectState.textContent='無法處理背景，請檢查網路、切換去背品質或改用原始背景。';
+          webcamVideo.style.visibility = 'hidden';
         }
       } finally {
         if (generation === segmentationGeneration) isSegmenting = false;
@@ -2104,6 +2178,7 @@
     function stopSegmentationLoop() {
       if (segmentationLoopId) clearInterval(segmentationLoopId);
       segmentationLoopId = null;
+      effectReady=false;
       segmentationGeneration++;
       isSegmenting = false;
       resetMatteHistory();
@@ -2605,8 +2680,8 @@
           roundedRectPath(ctx, drawX, drawY, drawW, drawH, radius);
           ctx.clip();
 
-          if (backgroundEffectSelect.value !== 'none' && webcamEffectCanvas.width > 0) {
-            drawImageCover(ctx, webcamEffectCanvas, drawX, drawY, drawW, drawH);
+          if (backgroundEffectSelect.value !== 'none') {
+            if (effectReady) drawImageCover(ctx, webcamEffectCanvas, drawX, drawY, drawW, drawH);
           } else {
             drawImageCover(ctx, webcamVideo, drawX, drawY, drawW, drawH);
           }
@@ -2678,9 +2753,18 @@
         if (!await startCameraPreview(false)) throw new Error('攝影機沒有啟動，請檢查裝置。');
         await new Promise(resolve=>requestAnimationFrame(()=>resolve()));
       }
+      if(cameraToggle.checked && isCameraVisible && backgroundEffectSelect.value!=='none'){
+        if(backgroundEffectSelect.value==='image'&&!backgroundPhoto)throw Error('請先選擇背景圖片。');
+        const deadline=performance.now()+15000;
+        while(isPreparing && (!effectReady || performance.now()-effectTime>3000)){
+          if(performance.now()>deadline)throw Error('尚未取得 AI 特效預覽，請確認網路並檢查去背品質。');
+          await wait(100);
+        }
+        if(!isPreparing)return;
+      }
       const camera=nativeCamera();
       lockRustSettings(true);
-      if (cameraStream) stopCameraPreview();
+      if (cameraStream && !camera?.processed) stopCameraPreview();
       isPreparing = true;
       setUIState('preparing');
       rustNotice.hidden = false;
@@ -2709,7 +2793,7 @@
       timerInterval = setInterval(updateTimer, 1000);
       nativeSummary = 'Rust · ' + engine.encoder + ' · ' + engine.width + '×' + engine.height + ' · ' + engine.fps + ' fps'
         + (engine.mbps ? ' · 目標 ' + engine.mbps + ' Mbps' : '')
-        + (engine.camera ? ' · 攝影機' : '') + (engine.watermark ? ' · 浮水印' : '')
+        + (camera?.processed ? ' · '+backgroundEffectSelect.selectedOptions[0].text : engine.camera ? ' · 攝影機' : '') + (engine.watermark ? ' · 浮水印' : '')
         + (!engine.watermark && !engine.camera ? ' · 原始影像直錄' : '');
       encodingStatus.textContent = nativeSummary;
       setUIState('recording');
@@ -2718,6 +2802,9 @@
     // 啟動錄製流程
     async function startRecording() {
       if (isRecording || editorExportBusy || isPreparing || desktopFinalizing || (mediaRecorder && mediaRecorder.state !== 'inactive')) return;
+      if(cameraToggle.checked && isCameraVisible && backgroundEffectSelect.value==='image' && !backgroundPhoto){
+        alert('請先選擇背景圖片。');return;
+      }
       try {
         desktopWriteQueue = Promise.resolve();
         desktopWriteError = null;
@@ -2937,6 +3024,7 @@
 
     // 清理所有 MediaTracks
     function stopMediaTracks() {
+      cameraTarget=null;
       stopSegmentationLoop();
       if (screenStream) screenStream.getTracks().forEach(t => t.stop());
       if (cameraStream) cameraStream.getTracks().forEach(t => t.stop());
