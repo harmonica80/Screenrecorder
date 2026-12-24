@@ -1454,6 +1454,7 @@
     let qualitySegmenterReady = null;
     let qualitySegmentationFailed = false;
     let lastQualityTimestamp = 0;
+    let previousGuide=null;
     let matteHistory = null;
     let matteHistoryWidth = 0;
     let matteHistoryHeight = 0;
@@ -1970,6 +1971,7 @@
     }
 
     function resetMatteHistory() {
+      previousGuide=null;
       matteHistory = null;
       matteHistoryWidth = 0;
       matteHistoryHeight = 0;
@@ -2025,6 +2027,7 @@
 
       if (!matteWidth || !matteHeight) throw new Error('人像分割遮罩尺寸無效');
       const count = matteWidth * matteHeight;
+      const guide=results.guide;
       const sameHistory = matteHistory && matteHistoryWidth === matteWidth && matteHistoryHeight === matteHeight;
       if (!sameHistory) {
         matteHistory = new Float32Array(count);
@@ -2046,8 +2049,12 @@
           const previous = matteHistory[i];
           const change = Math.abs(raw - previous);
           // Follow moving edges quickly; smooth small mask changes to reduce shimmer.
-          const currentWeight = change > 0.25 ? 1 : 0.5;
-          alpha = previous + (raw - previous) * currentWeight;
+          // WebcamOverlay-style motion gating: do not drag history over moving edges.
+          const j=i*4;
+          const colourChange=guide && previousGuide ?
+            (Math.abs(guide[j]-previousGuide[j])+Math.abs(guide[j+1]-previousGuide[j+1])+Math.abs(guide[j+2]-previousGuide[j+2]))/72 : 0;
+          const motion=Math.min(1,Math.max(colourChange,change/0.22));
+          alpha=raw+(previous-raw)*0.32*(1-motion);
         }
         matteHistory[i] = alpha;
         const offset = i * 4;
@@ -2058,12 +2065,13 @@
         const t=Math.max(0,Math.min(1,(alpha-low)/(high-low)));
         image.data[offset + 3] = Math.round(255*t*t*(3-2*t));
       }
+      previousGuide=guide;
       matteMaskCtx.putImageData(image, 0, 0);
       return matteMaskCanvas;
     }
 
     // Inference supplies alpha only. Never display the frame queued for inference.
-    let lastMatteAt=0, lastInference=0, lastPaint=0, lastVideoTime=-1, currentModel='';
+    let lastMatteAt=0, lastInference=0, lastVideoTime=-1, currentModel='';
     function acceptMatte(results){
       writeStabilizedMatte(results);
       lastMatteAt=performance.now();
@@ -2150,7 +2158,7 @@
         worker.onerror=e=>finish(Error(e.message||'人像工作執行緒無法啟動'));
         worker.onmessage=({data})=>{
           if(data.error)return finish(Error(data.error));
-          const mask={width:data.width,height:data.height,getAsFloat32Array:()=>data.values};
+          const mask={width:data.width,height:data.height,guide:data.guide,getAsFloat32Array:()=>data.values};
           finish(null,data.multi?[mask,{}]:[mask]);
         };
         createImageBitmap(input).then(frame=>{
@@ -2195,7 +2203,7 @@
         const apply=masks=>{
           if(generation!==segmentationGeneration || performance.now()-stamp>350)return;
           const edge=quality==='rvm' && !fast && lastEdge && Math.abs(stamp-lastEdge.stamp)<100 ? lastEdge.canvas:null;
-          acceptMatte({confidenceMasks:masks,rvmMatteCanvas:edge,fast});
+          acceptMatte({confidenceMasks:masks,rvmMatteCanvas:edge,fast,guide:masks[0].guide});
         };
         if(!workerFailed){
           try{
@@ -2239,9 +2247,9 @@
     function cameraTick(){
       if(!cameraStream || webcamVideo.readyState<2)return;
       const now=performance.now();
-      if(now-lastPaint<30 || webcamVideo.currentTime===lastVideoTime)return;
+      if(webcamVideo.currentTime===lastVideoTime)return;
       lastVideoTime=webcamVideo.currentTime;
-      lastPaint=now;
+
       renderEffectPreview();
       if(!isSegmenting && now-lastInference>=(workerFailed?75:30)){
         lastInference=now;
@@ -2253,16 +2261,24 @@
       if(!cameraStream || backgroundEffectSelect.value==='none' ||
          (backgroundEffectSelect.value==='image'&&!backgroundPhoto))return;
       // Timers continue while the recording window is minimized.
-      segmentationLoopId=setInterval(cameraTick, 16);
-      cameraTick();
+      const generation=segmentationGeneration;
+      function tick(){
+        if(generation!==segmentationGeneration)return;
+        const start=performance.now();
+        try{cameraTick();} finally{
+          if(generation===segmentationGeneration)
+            segmentationLoopId=setTimeout(tick,Math.max(1,34-(performance.now()-start)));
+        }
+      }
+      tick();
     }
     function stopSegmentationLoop(){
-      clearInterval(segmentationLoopId);
+      clearTimeout(segmentationLoopId);
       segmentationLoopId=null;
       segmentationGeneration++;
       cancelWorker?.();portraitWorker?.terminate();portraitWorker=null;
       workerFailed=false;isSegmenting=false;effectReady=false;
-      lastMatteAt=lastPaint=lastInference=0;lastVideoTime=-1;lastEdge=null;
+      lastMatteAt=lastInference=0;lastVideoTime=-1;lastEdge=null;
       resetMatteHistory();
       if(!edgeTask)rvmMatting?.reset();
     }

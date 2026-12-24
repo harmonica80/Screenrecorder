@@ -1,5 +1,5 @@
 // Classic worker: MediaPipe's WASM loader uses importScripts.
-let segmenter;
+let segmenter,guideCtx;
 self.onmessage=async ({data:{frame,fast}})=>{
   try {
     if(!segmenter){
@@ -16,7 +16,11 @@ self.onmessage=async ({data:{frame,fast}})=>{
       const masks=result.confidenceMasks;
       const {width,height}=masks[0];
       const values=masks[0].getAsFloat32Array().slice();
-      self.postMessage({width,height,values,multi:masks.length>1},[values.buffer]);
+      if(!guideCtx || guideCtx.canvas.width!==width || guideCtx.canvas.height!==height)
+        guideCtx=new OffscreenCanvas(width,height).getContext('2d',{willReadFrequently:true});
+      guideCtx.drawImage(frame,0,0,width,height);
+      const guide=guideCtx.getImageData(0,0,width,height).data;
+      self.postMessage({width,height,values,guide,multi:masks.length>1},[values.buffer,guide.buffer]);
     }finally{result.close();}
   }catch(error){self.postMessage({error:String(error)});}
   finally{frame.close();}
