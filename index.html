@@ -609,7 +609,7 @@
                 <input id="virtualPhoto" type="file" accept="image/png,image/jpeg,image/webp" class="mt-1 w-full">
               </label>
               <div id="effectInfo" class="col-span-2 text-xs text-slate-600" role="status" hidden>
-                <span id="effectState"></span> 人像清晰與效能優先使用內建模型。RVM 或備援模型可能需要連網。特效會增加負載，若畫面不順，請選效能優先或原始背景。
+                <span id="effectState"></span> 人像清晰與效能優先使用內建模型。辨識持續過慢時會自動暫用快速模型。RVM 或備援模型可能需要連網。特效會增加負載，若畫面不順，請選效能優先或原始背景。
               </div>
               <label class="text-xs text-slate-600">去背品質
                 <select id="segmentationQualitySelect" class="mt-1 w-full bg-white border border-slate-200 rounded-lg p-2 text-slate-700">
@@ -1829,7 +1829,7 @@
     const packetCanvas=document.createElement('canvas');
     const packetCtx=packetCanvas.getContext('2d',{willReadFrequently:true});
     async function sendEffectFrame(){
-      if (!cameraTarget || sendingFrame || !effectReady || performance.now()-effectTime>3000) return;
+      if (!cameraTarget || sendingFrame || !effectReady || performance.now()-effectTime>450) return;
       sendingFrame=true;
       try {
         const {width:w,height:h}=cameraTarget;
@@ -1954,9 +1954,19 @@
       }
     }
 
+    // One immutable frame per in-flight inference, shared by the mask and the compositor.
+    const cameraSnapshot=document.createElement('canvas');
+    const snapshotCtx=cameraSnapshot.getContext('2d',{alpha:false});
     function captureSegmentationFrame(maxLongSide = 512) {
-      const width = webcamVideo.videoWidth;
-      const height = webcamVideo.videoHeight;
+      const vw=webcamVideo.videoWidth,vh=webcamVideo.videoHeight;
+      if(!vw||!vh)return null;
+      const limit=segmentationQualitySelect.value==='performance'?640:960;
+      const ratio=Math.min(1,Math.max(limit,cameraTarget?.width||0,cameraTarget?.height||0)/Math.max(vw,vh));
+      const width=Math.round(vw*ratio),height=Math.round(vh*ratio);
+      if(cameraSnapshot.width!==width || cameraSnapshot.height!==height){
+        cameraSnapshot.width=width;cameraSnapshot.height=height;
+      }
+      snapshotCtx.drawImage(webcamVideo,0,0,width,height);
       if (!width || !height) return null;
 
       const scale = Math.min(1, maxLongSide / Math.max(width, height));
@@ -1966,7 +1976,7 @@
         segmentationInputCanvas.width = inputWidth;
         segmentationInputCanvas.height = inputHeight;
       }
-      segmentationInputCtx.drawImage(webcamVideo, 0, 0, inputWidth, inputHeight);
+      segmentationInputCtx.drawImage(cameraSnapshot, 0, 0, inputWidth, inputHeight);
       return segmentationInputCanvas;
     }
 
@@ -2041,7 +2051,7 @@
 
       const image = matteMaskCtx.createImageData(matteWidth, matteHeight);
       const blur=backgroundEffectSelect.value==='blur';
-      const low=blur?0.06:0.22, high=blur?0.40:0.65;
+      const low=blur?0.16:0.24, high=blur?0.50:0.65;
       for (let i = 0; i < count; i++) {
         const raw = Math.max(0, Math.min(1, Number(getRawAlpha(i)) || 0));
         let alpha = raw;
@@ -2053,8 +2063,8 @@
           const j=i*4;
           const colourChange=guide && previousGuide ?
             (Math.abs(guide[j]-previousGuide[j])+Math.abs(guide[j+1]-previousGuide[j+1])+Math.abs(guide[j+2]-previousGuide[j+2]))/72 : 0;
-          const motion=Math.min(1,Math.max(colourChange,change/0.22));
-          alpha=raw+(previous-raw)*0.32*(1-motion);
+          const motion=Math.min(1,Math.max(colourChange*1.5,change/0.10));
+          alpha=raw+(previous-raw)*0.16*(1-motion);
         }
         matteHistory[i] = alpha;
         const offset = i * 4;
@@ -2070,13 +2080,13 @@
       return matteMaskCanvas;
     }
 
-    // Inference supplies alpha only. Never display the frame queued for inference.
+    // Present completed frame/mask pairs atomically. Never queue webcam frames.
     let lastMatteAt=0, lastInference=0, lastVideoTime=-1, currentModel='';
     function acceptMatte(results){
       writeStabilizedMatte(results);
-      lastMatteAt=performance.now();
+      lastMatteAt=lastInference || performance.now();
       currentModel=results.rvmMatteCanvas?'RVM＋人像保護':results.fast||!results.confidenceMasks?'快速模型':'內建人像模型';
-      if(!effectReady) renderEffectPreview();
+      renderEffectPreview();
     }
     function renderEffectPreview() {
       const mode=backgroundEffectSelect.value;
@@ -2089,15 +2099,11 @@
         }
         return;
       }
-      const vw=webcamVideo.videoWidth,vh=webcamVideo.videoHeight;
-      if(!vw||!vh)return;
-      const limit=segmentationQualitySelect.value==='performance'?640:960;
-      const scale=Math.min(1,Math.max(limit,cameraTarget?.width||0,cameraTarget?.height||0)/Math.max(vw,vh));
-      const width=Math.round(vw*scale),height=Math.round(vh*scale);
+      const {width,height}=cameraSnapshot;
       if(webcamEffectCanvas.width!==width||webcamEffectCanvas.height!==height){
         webcamEffectCanvas.width=width;webcamEffectCanvas.height=height;
       }
-      const source=webcamVideo;
+      const source=cameraSnapshot;
       const matte=matteMaskCanvas;
       const foreground=source;
       try{
@@ -2106,11 +2112,15 @@
           mode==='remove'?0:mode==='blur'?1:2);
       }catch(err){console.warn('WebGL 無法使用，改用 2D 合成',err);gpuCompositor=null;}
       if(!gpuCompositor)renderCamera2D({image:source},matte);
-      const label=currentModel+' · '+(gpuCompositor?'WebGL 2 合成。':'2D 合成。');
+      const label=(adaptiveFast?'自動降載 · 快速模型':currentModel)+' · '+(gpuCompositor?'WebGL 2 合成。':'2D 合成。');
       if(effectState.textContent!==label)effectState.textContent=label;
       effectReady=true;effectTime=performance.now();
       sendEffectFrame();
     }
+    const blurLayer=document.createElement('canvas');
+    const blurCtx=blurLayer.getContext('2d');
+    const softBackground=document.createElement('canvas');
+    const softCtx=softBackground.getContext('2d',{willReadFrequently:true});
     function renderCamera2D(results,matte) {
       const width = webcamEffectCanvas.width;
       const height = webcamEffectCanvas.height;
@@ -2134,16 +2144,37 @@
       if (backgroundEffectSelect.value === 'image') {
         drawImageCover(webcamEffectCtx,backgroundPhoto,0,0,width,height);
       } else if (backgroundEffectSelect.value === 'blur') {
-        webcamEffectCtx.save();
-        webcamEffectCtx.filter = 'blur(18px)';
-        webcamEffectCtx.drawImage(sourceImage, -18, -18, width + 36, height + 36);
-        webcamEffectCtx.restore();
+        // Remove the subject before blurring so its colours cannot spread into the wall.
+        const w=Math.max(1,Math.round(width/3)),h=Math.max(1,Math.round(height/3));
+        if(blurLayer.width!==w||blurLayer.height!==h){blurLayer.width=w;blurLayer.height=h;}
+        blurCtx.clearRect(0,0,w,h);
+        blurCtx.drawImage(sourceImage,0,0,w,h);
+        blurCtx.globalCompositeOperation='destination-out';
+        blurCtx.drawImage(matte,0,0,w,h);
+        blurCtx.globalCompositeOperation='source-over';
+        if(softBackground.width!==w||softBackground.height!==h){softBackground.width=w;softBackground.height=h;}
+        softCtx.clearRect(0,0,w,h);
+        softCtx.filter='blur('+Math.max(1,w/70)+'px)';
+        softCtx.drawImage(blurLayer,0,0);
+        softCtx.filter='none';
+        // Canvas returns unpremultiplied RGB, i.e. the weighted average of background pixels.
+        const pixels=softCtx.getImageData(0,0,w,h);
+        for(let i=3;i<pixels.data.length;i+=4)pixels.data[i]=pixels.data[i]?255:0;
+        softCtx.putImageData(pixels,0,0);
+        webcamEffectCtx.drawImage(sourceImage,0,0,width,height);
+        webcamEffectCtx.drawImage(softBackground,0,0,width,height);
       }
       webcamEffectCtx.drawImage(personCanvas, 0, 0, width, height);
     }
 
     let portraitWorker=null, cancelWorker=null, workerFailed=false;
-    let edgeTask=null, lastEdge=null;
+    let edgeTask=null, lastEdge=null, slowFrames=0, adaptiveFast=false;
+    function useFastModel(){
+      if(adaptiveFast)return;
+      adaptiveFast=true;
+      portraitWorker?.terminate();portraitWorker=null;
+      resetMatteHistory();
+    }
     function getPortrait(input,fast,generation){
       return new Promise((resolve,reject)=>{
         const worker=portraitWorker ||= new Worker('./assets/portrait-worker.js');
@@ -2193,21 +2224,29 @@
       if(isSegmenting || webcamVideo.readyState<2 || !cameraStream)return;
       const generation=segmentationGeneration;
       const quality=segmentationQualitySelect.value;
-      const fast=quality==='performance'||qualitySegmentationFailed;
-      const input=captureSegmentationFrame(fast?320:512);
+      const fast=quality==='performance'||qualitySegmentationFailed||adaptiveFast;
+      const input=captureSegmentationFrame(fast?320:448);
       if(!input)return;
       isSegmenting=true;
-      const stamp=performance.now();
+      const stamp=lastInference;
       try {
         if(!fast && quality==='rvm')requestEdges(input,generation,stamp);
         const apply=masks=>{
-          if(generation!==segmentationGeneration || performance.now()-stamp>350)return;
-          const edge=quality==='rvm' && !fast && lastEdge && Math.abs(stamp-lastEdge.stamp)<100 ? lastEdge.canvas:null;
+          if(generation!==segmentationGeneration)return;
+          const elapsed=performance.now()-stamp;
+          if(!fast && !workerFailed){
+            slowFrames=elapsed>75 ? slowFrames+1 : 0;
+            if(slowFrames>=4){useFastModel();return;}
+          }
+          if(elapsed>180)return;
+          const edge=quality==='rvm' && !fast && lastEdge?.stamp===stamp ? lastEdge.canvas:null;
           acceptMatte({confidenceMasks:masks,rvmMatteCanvas:edge,fast,guide:masks[0].guide});
         };
         if(!workerFailed){
           try{
             const masks=await getPortrait(input,fast,generation);
+            if(quality==='rvm' && edgeTask && !fast && performance.now()-stamp<34)
+              await Promise.race([edgeTask,wait(5)]);
             apply(masks);
             return;
           }catch(error){
@@ -2245,16 +2284,14 @@
     }
 
     function cameraTick(){
-      if(!cameraStream || webcamVideo.readyState<2)return;
+      if(isSegmenting || !cameraStream || webcamVideo.readyState<2)return;
+      if(effectReady && performance.now()-lastMatteAt>450)renderEffectPreview();
       const now=performance.now();
       if(webcamVideo.currentTime===lastVideoTime)return;
       lastVideoTime=webcamVideo.currentTime;
 
-      renderEffectPreview();
-      if(!isSegmenting && now-lastInference>=(workerFailed?75:30)){
-        lastInference=now;
-        updateSegmentation();
-      }
+      lastInference=now;
+      return updateSegmentation();
     }
     function startSegmentationLoop(){
       stopSegmentationLoop();
@@ -2262,12 +2299,13 @@
          (backgroundEffectSelect.value==='image'&&!backgroundPhoto))return;
       // Timers continue while the recording window is minimized.
       const generation=segmentationGeneration;
-      function tick(){
+      async function tick(){
         if(generation!==segmentationGeneration)return;
         const start=performance.now();
-        try{cameraTick();} finally{
+        const before=lastInference;
+        try{await cameraTick();} finally{
           if(generation===segmentationGeneration)
-            segmentationLoopId=setTimeout(tick,Math.max(1,34-(performance.now()-start)));
+            segmentationLoopId=setTimeout(tick,Math.max(1,(lastInference!==before?33:6)-(performance.now()-start)));
         }
       }
       tick();
@@ -2278,7 +2316,7 @@
       segmentationGeneration++;
       cancelWorker?.();portraitWorker?.terminate();portraitWorker=null;
       workerFailed=false;isSegmenting=false;effectReady=false;
-      lastMatteAt=lastInference=0;lastVideoTime=-1;lastEdge=null;
+      lastMatteAt=lastInference=0;lastVideoTime=-1;lastEdge=null;slowFrames=0;adaptiveFast=false;
       resetMatteHistory();
       if(!edgeTask)rvmMatting?.reset();
     }

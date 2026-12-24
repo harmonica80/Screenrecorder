@@ -49,35 +49,59 @@ const assert=require('node:assert/strict');
         check(mask.getContext('2d').getImageData(225,110,1,1).data[3]>180,'worker portrait '+fast);
         stopSegmentationLoop();
       }
-      // Simulate slow inference. Frame contents must continue changing without
-      // accepting a second mask, including under a blocked RVM edge task.
-      console.log('Starting continuous test camera');
+      // Move the subject between capture and inference completion. Check both
+      // face detail and the alpha at the vacated location, in both directions.
       cameraStream=canvas.captureStream(30);
       webcamVideo.srcObject=cameraStream;
-      let color='red';
-      const pump=setInterval(()=>{ctx.fillStyle=color;ctx.fillRect(0,0,512,512);},25);
-      await Promise.race([webcamVideo.play(),wait(5000).then(()=>{throw Error('No test camera frames');})]);
-      backgroundEffectSelect.value='remove';
+      let x=0;
+      function drawScene(){
+        ctx.fillStyle='#204080';ctx.fillRect(0,0,512,512);
+        ctx.drawImage(image,100,0,256,400,x,10,240,390);
+      }
+      const pump=setInterval(drawScene,25);
+      await Promise.race([webcamVideo.play(),wait(5000).then(()=>{throw Error('No camera frames');})]);
+      const read=(context,x)=>context.getImageData(x,120,1,1).data;
+      const shift=async pos=>{
+        x=pos;
+        for(let i=0;i<25;i++){
+          await wait(15);
+          ref.drawImage(webcamVideo,0,0);
+          if(read(ref,pos+120)[0]>100 && read(ref,392-pos)[0]<65)return;
+        }
+        throw Error('Test source did not move');
+      };
+      const probe=document.createElement('canvas');probe.width=probe.height=512;
+      const ref=probe.getContext('2d',{willReadFrequently:true});
       for(const mode of ['quality','performance','rvm']){
         segmentationQualitySelect.value=mode;
-        isSegmenting=true;
-        color='red';
-        await wait(180);
-        acceptMatte({confidenceMasks:[{width:2,height:2,getAsFloat32Array:()=>new Float32Array([1,1,1,1])}]});
-        const stamp=lastMatteAt;
-        const sample=()=>webcamEffectCtx.getImageData(200,200,1,1).data;
-        check(sample()[0]>180,'first frame '+mode);
-        color='blue';
-        for(let i=0;i<15 && sample()[2]<180;i++){await wait(18);cameraTick();}
-        check(lastMatteAt===stamp && sample()[2]>180,'waiting for inference froze video '+mode);
-        lastMatteAt=performance.now()-500;
-        renderEffectPreview();
-        check(!effectReady && sample()[3]===0,'stale matte '+mode);
-        stopSegmentationLoop();
+        for(const effect of ['remove','blur']){
+          backgroundEffectSelect.value=effect;
+          for(const pos of [0,272]){
+            await shift(pos);
+            captureSegmentationFrame(320);
+            const before=read(snapshotCtx,pos+120);
+            const alpha=new Float32Array(512*512);
+            for(let y=10;y<400;y++)alpha.fill(1,512*y+pos,512*y+pos+240);
+            isSegmenting=true;
+            await shift(272-pos);
+            await cameraTick();
+            lastInference=performance.now()-60;
+            acceptMatte({confidenceMasks:[{width:512,height:512,getAsFloat32Array:()=>alpha}]});
+            isSegmenting=false;
+            const face=read(webcamEffectCtx,pos+120);
+            const wall=read(webcamEffectCtx,392-pos);
+            check(face[3]===255 && face.every((v,i)=>Math.abs(v-before[i])<5),'mask out of sync '+mode+' '+effect);
+            check(effect==='remove'?wall[3]===0:wall[0]<70,'ghost at other position '+mode+' '+effect);
+          }
+          lastMatteAt=performance.now()-500;
+          renderEffectPreview();
+          check(!effectReady && read(webcamEffectCtx,392)[3]===0,'stale pair '+mode);
+          stopSegmentationLoop();
+        }
       }
       clearInterval(pump);
       cameraStream.getTracks().forEach(t=>t.stop());webcamVideo.srcObject=null;cameraStream=null;
-      return {latencyChecks:'portrait workers and live frames while masks pending passed',type,origin:location.origin,version:window.desktopRecorderBridge.version};
+      return {latencyChecks:'portrait workers and moving subject / delayed mask pairs passed',type,origin:location.origin,version:window.desktopRecorderBridge.version};
     },photoData);
     console.log('Packaged offline portrait and damaged RVM mask regression passed',info);
   }finally{await app.close();}

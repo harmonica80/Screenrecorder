@@ -33,12 +33,17 @@ window.createCameraCompositor = function () {
       if(mode==0){ color=vec4(fg,a); return; }
       vec3 bg=vec3(0.0);
       if(mode==1){
+        if(a>=0.999){color=vec4(fg,1.0);return;}
+        float total=0.0;
         for(int i=0;i<32;i++){
           float theta=float(i)*2.399963;
           vec2 offset=vec2(cos(theta),sin(theta))*sqrt((float(i)+0.5)/32.0);
-          bg+=texture(foreground,uv+offset*stepSize).rgb;
+          vec2 pos=uv+offset*stepSize;
+          float weight=1.0-smoothstep(0.05,0.65,texture(matte,pos).a);
+          bg+=texture(foreground,pos).rgb*weight;
+          total+=weight;
         }
-        bg/=32.0;
+        bg=total>0.001?bg/total:fg;
       } else {
         bg=texture(backdrop,(uv-0.5)*crop+0.5).rgb;
       }
