@@ -74,7 +74,15 @@ async function run() {
   choose(nativeRate,'custom');
   check(!visible(advancedQuality)&&visible(nativeMbps),'custom rate');
   editorPanel.classList.remove('hidden');
-  check(visible(advancedQuality)&&editorPanel.contains(advancedQuality),'editor quality');
+  check(visible(id('clipQuality')),'independent editor quality');
+  editorVideoDuration=60;editStartInput.value='0:00';editEndInput.value='0:30';splitTimeInput.value='0:15';
+  choose(id('clipQuality'),'custom');
+  check(visible(id('clipRate')) && id('clipEstimate').textContent.includes('23.1 MB'),'custom size estimate');
+  choose(outputEngineSelect,'original');
+  check(!visible(id('clipRate'))&&!visible(id('clipQuality'))&&!visible(id('advancedConvertBtn')),'no encoding controls in copy mode');
+  choose(outputEngineSelect,'native');choose(id('clipFormat'),'webm');
+  check(!visible(id('clipCodec')) && visible(id('clipQuality')),'webm uses VP9');
+  editorVideoDuration=0;
   editorPanel.classList.add('hidden');
   choose(advancedFormat,'mkv');
   check(!visible(encodingPresetSelect)&&visible(advancedCodec),'native mkv');

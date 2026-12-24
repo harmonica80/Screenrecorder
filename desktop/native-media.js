@@ -89,7 +89,12 @@ function buildArgs(input, output, options) {
   const { format = 'mp4', start = 0, end, quality = 'balanced', copy = false, volume = [], codec = 'auto' } = options;
   if (!['mp4','mkv','webm'].includes(format)) throw new Error('輸出格式無效。');
   if (!Number.isFinite(start) || start < 0 || (end != null && (!Number.isFinite(end) || end <= start))) throw new Error('影片時間範圍無效。');
-  if (copy && format !== 'mkv') throw new Error('無損快速封裝請選 MKV 格式。');
+  const {audioOnly=false,mbps,splitAt}=options;
+  const original=({'.mp4':'mp4','.m4v':'mp4','.mov':'mp4','.webm':'webm','.mkv':'mkv'})[path.extname(input).toLowerCase()];
+  if ((copy||audioOnly) && format!=='mkv' && format!==original) throw new Error('保留影像請使用來源格式或 MKV。');
+  if (audioOnly && (copy || start || end!=null || !volume.length)) throw new Error('僅調音量需使用完整影片並設定音量。');
+  if (mbps!=null && (copy||audioOnly||!Number.isInteger(mbps)||mbps<1||mbps>50)) throw new Error('自訂位元率請輸入 1～50 Mbps 的整數。');
+  if (splitAt!=null && (!copy || start || end!=null || !Number.isFinite(splitAt) || splitAt<=0)) throw new Error('原畫質分割時間無效。');
   if (copy && volume.some(p => Number(p.gain) !== 100)) throw new Error('無損快速封裝不支援音量調整，請使用精準輸出。');
   if (!['auto','h264','h265'].includes(codec)) throw new Error('影片編碼無效。');
   if (format === 'webm' && codec === 'h265') throw new Error('H.265 請選 MP4 或 MKV。');
@@ -97,8 +102,9 @@ function buildArgs(input, output, options) {
   if (start) args.push('-ss', String(start));
   args.push('-i',input);
   if (end != null) args.push('-t', String(end-start));
-  args.push('-map','0:v:0','-map','0:a:0?');
+  args.push('-map','0:v:0','-map',audioOnly?'0:a:0':'0:a:0?');
   if (copy) args.push('-c','copy');
+  else if(audioOnly) args.push('-c:v','copy','-c:a',format==='webm'?'libopus':'aac','-af',volumeFilter(volume,0),'-b:a','160k');
   else {
     const crf = {high:18,balanced:23,small:28}[quality] ?? 23;
     args.push('-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2');
@@ -108,10 +114,20 @@ function buildArgs(input, output, options) {
       if (codec === 'h265') args.push('-x265-params','pools=2:frame-threads=2:log-level=error');
       if (codec === 'h265' && format === 'mp4') args.push('-tag:v','hvc1');
     }
+    if(mbps!=null){
+      args.splice(args.indexOf('-crf'),2);
+      if(args.includes('-b:v'))args.splice(args.indexOf('-b:v'),2);
+      args.push('-b:v',mbps+'M');
+    }
     if (volume.length) {
       args.push('-af',volumeFilter(volume,start,end == null ? undefined : end-start));
     }
     args.push('-b:a','160k');
+  }
+  if(splitAt!=null){
+    args.push('-progress','pipe:1','-nostats','-f','segment','-segment_format',format==='mkv'?'matroska':format,
+      '-segment_times',String(splitAt),'-reset_timestamps','1',output);
+    return args;
   }
   if (format === 'mp4') args.push('-movflags','+faststart');
   args.push('-progress','pipe:1','-nostats','-f',format === 'mkv' ? 'matroska' : format,output);
@@ -126,7 +142,7 @@ function createNativeMedia(binary) {
     async export(input, target, options, progress = () => {}) {
       if (job) throw new Error('另一項影片處理尚未完成。');
       const state = { child: null, canceled: false }; job = state;
-      let output, partial;
+      let output, partial, segmentDir, second;
       try {
         await fs.access(binary);
         const parsed = path.parse(target);
@@ -137,6 +153,17 @@ function createNativeMedia(binary) {
         }
         if (!output) throw new Error('無法建立輸出檔案。');
         partial = output + '.partial';
+        if(options.splitAt!=null){
+          segmentDir=await fs.mkdtemp(path.join(parsed.dir,'.screenrec-split-'));
+          partial=path.join(segmentDir.replaceAll('%','%%'),'part%d.'+options.format);
+          const stem=parsed.name.endsWith('_第1段')?parsed.name.slice(0,-4):parsed.name;
+          for(let i=0;i<10000;i++){
+            const candidate=path.join(parsed.dir,stem+'_第2段'+(i?' ('+i+')':'')+'.'+options.format);
+            try{const handle=await fs.open(candidate,'wx');await handle.close();second=candidate;break;}
+            catch(error){if(error.code!=='EEXIST')throw error;}
+          }
+          if(!second)throw Error('無法建立第二段影片。');
+        }
         const args = buildArgs(input,partial,options);
         if (state.canceled) throw new Error('已取消影片處理，原始影片仍保留。');
         let errors = '';
@@ -155,6 +182,16 @@ function createNativeMedia(binary) {
           child.once('error',reject);
           child.once('close', code => state.canceled ? reject(new Error('已取消影片處理，原始影片仍保留。')) : code === 0 ? resolve() : reject(new Error(`影片處理失敗（${code}）：${errors.slice(-1200)}`)));
         });
+        if(second){
+          const firstPart=path.join(segmentDir,'part0.'+options.format);
+          const nextPart=path.join(segmentDir,'part1.'+options.format);
+          const a=await fs.stat(firstPart), b=await fs.stat(nextPart).catch(()=>null);
+          if(!a.size || !b?.size)throw Error('切點之後找不到可分割的關鍵影格，請改用精準輸出或提前切點。');
+          await fs.rename(firstPart,output);
+          await fs.rename(nextPart,second);
+          progress({percent:100});
+          return {filePath:output,bytesWritten:a.size,second:{filePath:second,bytesWritten:b.size}};
+        }
         const stat = await fs.stat(partial);
         if (!stat.size) throw new Error('未產生有效影片。');
         let volumeReport = null;
@@ -171,10 +208,17 @@ function createNativeMedia(binary) {
         progress({percent:100});
         return {filePath:output,bytesWritten:stat.size,volumeReport};
       } catch (error) {
-        if (partial) await fs.unlink(partial).catch(()=>{});
+        if (second) await fs.unlink(second).catch(()=>{});
+        if (partial && !segmentDir) await fs.unlink(partial).catch(()=>{});
         if (output) await fs.unlink(output).catch(()=>{});
         throw error;
-      } finally { job = null; }
+      } finally {
+        if(segmentDir){
+          for(const n of [0,1])await fs.unlink(path.join(segmentDir,'part'+n+'.'+options.format)).catch(()=>{});
+          await fs.rmdir(segmentDir).catch(()=>{});
+        }
+        job = null;
+      }
     }
   };
 }

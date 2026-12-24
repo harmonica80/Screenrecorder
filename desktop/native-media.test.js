@@ -37,6 +37,31 @@ test('native engine converts formats, preserves source and names, applies audio 
       const seconds = audio.stdout.length/4/48000;
       assert.ok(seconds>1.8&&seconds<2.2,format+' duration '+seconds);
     }
+    for(const [format,source] of [['webm',input],['mp4',path.join(dir,'phase3.mp4')],['mkv',path.join(dir,'phase3.mkv')]]){
+      function ff(args){
+        const res=spawnSync(binary,['-v','error',...args],{windowsHide:true});
+        assert.equal(res.status,0,res.stderr?.toString());
+        return res.stdout.toString();
+      }
+      if(format!=='webm')ff(['-i',input,'-c:v','libx264','-g','30','-c:a','aac',source]);
+      const out=path.join(dir,'phase3_out.'+format);
+      const hash=(file)=>ff(['-i',file,'-map','0:v:0','-c:v','copy','-f','hash','-hash','sha256','-']);
+      const frames=(file)=>ff(['-i',file,'-map','0:v:0','-fps_mode','passthrough','-f','framemd5','-']).split('\n').filter(l=>l&&!l.startsWith('#')).map(l=>l.split(',').at(-1).trim());
+      const volumeOut=await engine.export(source,out,{format,audioOnly:true,volume:[{time:0,gain:50}]});
+      assert.equal(hash(source),hash(volumeOut.filePath),'unchanged video stream '+format);
+      assert.ok(volumeOut.volumeReport.changeDb<-4);
+      const clip=await engine.export(source,out,{format,copy:true,start:0,end:1.8});
+      assert.ok(frames(clip.filePath).length>30);
+      const rateOut=await engine.export(source,out,{format,mbps:2,end:1});
+      assert.ok(rateOut.bytesWritten>0);
+      if(format!=='webm'){
+        const parts=await engine.export(source,path.join(dir,'原畫質_第1段.'+format),{format,copy:true,splitAt:1.35});
+        assert.deepEqual([...frames(parts.filePath),...frames(parts.second.filePath)],frames(source));
+        await assert.rejects(engine.export(source,out,{format,copy:true,splitAt:3.95}),/關鍵影格/);
+      }
+    }
+    assert.throws(()=>buildArgs(input,'out.mp4',{format:'mp4',mbps:51}));
+    assert.ok(!buildArgs(input,'out.mp4',{format:'mp4',mbps:6}).includes('-crf'));
     const second = await engine.export(input,path.join(dir,'成品.mp4'),{format:'mp4',end:1});
     assert.match(second.filePath,/\(2\)\.mp4$/);
     const copy = await engine.export(input,path.join(dir,'無損.mkv'),{format:'mkv',copy:true});

@@ -144,6 +144,7 @@ function registerRecordingHandlers() {
     const result = await nativeMedia.export(options.filePath,target,{
       format, start: options.start || 0, end: options.end == null ? undefined : options.end,
       quality: options.quality, codec: options.codec, copy: !!options.copy,
+      audioOnly:!!options.audioOnly,mbps:options.mbps,splitAt:options.splitAt,
       volume: Array.isArray(options.volume) ? options.volume.slice(0,500) : []
     }, progress => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('media:progress',progress); });
     const token = randomUUID(); playableRecordings.set(token,result.filePath);
