@@ -784,6 +784,12 @@
           使用 WebM 錄影可能會因瀏覽器即時封裝格式而無法快速處理；WebM 請改用「相容模式」。
         </div>
         <div id="editorEncodingOptions" hidden>
+          <label id="clipContainerRow" hidden>輸出格式
+            <select id="clipContainer" class="bg-white border border-slate-200 rounded-lg">
+              <option value="source" selected>沿用原始格式（預設）</option>
+              <option value="mkv">MKV</option>
+            </select>
+          </label>
           <div id="clipRecode" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
             <label>輸出格式 <select id="clipFormat"><option value="mp4">MP4</option><option value="mkv">MKV</option><option value="webm">WebM</option></select></label>
             <label id="clipCodecRow">影片編碼 <select id="clipCodec"><option value="h264">H.264</option><option value="h265">H.265</option></select></label>
@@ -1408,7 +1414,7 @@
     outputEngineSelect.value = window.recordingPreferences.storage.getItem('screenRecorderOutputEngine') || 'fast';
     outputEngineSelect.addEventListener('change', () => window.recordingPreferences.storage.setItem('screenRecorderOutputEngine', outputEngineSelect.value));
     if (desktopRecorder) {
-      outputEngineSelect.innerHTML = isAdvanced ? '<option value="native">精準剪輯（重新編碼，可調音量）</option><option value="original">保留原畫質（沿用來源格式，MOV 轉 MP4）</option><option value="native-copy">保留原畫質（封裝為 MKV）</option>' : '<option value="compatible">本機輸出（依片段長度播放，直接存檔）</option>';
+      outputEngineSelect.innerHTML = isAdvanced ? '<option value="native">精準剪輯（重新編碼）</option><option value="original">保留原畫質（快速輸出）</option>' : '<option value="compatible">本機輸出（依片段長度播放，直接存檔）</option>';
       outputEngineSelect.value = isAdvanced ? 'native' : 'compatible';
       outputEngineSelect.parentElement.nextElementSibling.textContent = '輕量版以本機播放重新輸出 WebM，不需下載轉檔引擎。輸出時間接近片段長度；音量節點會套用至輸出影片，完成後可開啟檔案所在資料夾。';
       editorPanel.querySelector('p').textContent = '裁切、分割與音量調整在本機重新輸出影片。';
@@ -3519,7 +3525,8 @@
     });
 
     const clipField=id=>document.getElementById('clip'+id);
-    const copyEdit=()=>['original','native-copy'].includes(outputEngineSelect.value);
+    const copyEdit=()=>outputEngineSelect.value==='original';
+    const preservedFormat=()=>copyEdit() && clipField('Container').value==='mkv'?'mkv':sourceContainer();
     function sourceContainer(){
       const ext=nativeSourcePath.split('.').pop().toLowerCase();
       return ['mkv','webm'].includes(ext)?ext:'mp4';
@@ -3532,12 +3539,13 @@
     }
     function copySettings(){
       if(getNativeVolumeEnvelope().length)throw Error('已調整音量。請用「僅調音量」輸出完整影片，或選精準剪輯以同時裁切及調音量。');
-      return {copy:true,format:outputEngineSelect.value==='native-copy'?'mkv':sourceContainer(),codec:'auto'};
+      return {copy:true,format:preservedFormat(),codec:'auto'};
     }
     function updateClipEstimate(){
       if(!isAdvanced)return;
       const copy=copyEdit(),custom=clipField('Quality').value==='custom';
-      const format=copy?(outputEngineSelect.value==='native-copy'?'mkv':sourceContainer()):clipField('Format').value;
+      const format=copy?preservedFormat():clipField('Format').value;
+      clipField('ContainerRow').hidden=!copy;
       clipField('Recode').hidden=copy;
       clipField('CodecRow').hidden=format==='webm';
       clipField('RateRow').hidden=!custom;
@@ -3546,7 +3554,7 @@
         '保留原編碼，輸出 '+format.toUpperCase()+'。裁切起點可能提前，分割會移至指定時間之後的第一個關鍵影格。若要精準切點或同時調音量，請選精準剪輯。':
         '精準剪輯會重新編碼，並套用音量設定。剪輯畫質不影響錄影。')+
         '「僅調音量」會處理完整影片，忽略裁切範圍，影像不重新編碼。'+
-        (/\.mov$/i.test(nativeSourcePath)?' MOV 保留影像時會改封裝為 MP4，若編碼不相容請選 MKV 或精準剪輯。':'');
+        (preservedFormat()==='mp4' && /\.mov$/i.test(nativeSourcePath)?' MOV 保留影像時會改封裝為 MP4，若編碼不相容請選 MKV 或精準剪輯。':'');
       const target=clipField('Estimate');
       if(!editorVideoDuration){target.textContent='讀取片長後顯示容量預估。';return;}
       const size=editorSourceBlob?.size || (desktopRecordingInfo?.filePath===nativeSourcePath?desktopRecordingInfo.bytesWritten:0);
@@ -3570,7 +3578,7 @@
       target.textContent=range+'全片約 '+estimate(editorVideoDuration)+parts+(copy?'（依來源平均位元率估算）':'（含 160 kbps 音訊，實際依內容而異）');
     }
     if(isAdvanced){
-      for(const control of [outputEngineSelect,clipField('Format'),clipField('Quality'),clipField('Rate'),editStartInput,editEndInput,splitTimeInput]){
+      for(const control of [outputEngineSelect,clipField('Container'),clipField('Format'),clipField('Quality'),clipField('Rate'),editStartInput,editEndInput,splitTimeInput]){
         control.addEventListener('input',updateClipEstimate);
         control.addEventListener('change',updateClipEstimate);
       }
@@ -4538,7 +4546,7 @@
           if(!volume.length)throw Error('尚未變更音量，請先調整整體音量或音量節點。');
           editorStatus.textContent='正在調整完整影片的音訊，保留原影像…';
           const info=await nativeExport({filePath:nativeSourcePath,label:'音量調整',audioOnly:true,volume,
-            format:outputEngineSelect.value==='native-copy'?'mkv':sourceContainer(),codec:'auto'});
+            format:preservedFormat(),codec:'auto'});
           addEditorDownload({desktopFile:info,label:'音量調整'});
           editorStatus.textContent='已調整完整影片音量，保留原影像並另存新檔。';
           return;

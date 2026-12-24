@@ -78,9 +78,15 @@ async function run() {
   editorVideoDuration=60;editStartInput.value='0:00';editEndInput.value='0:30';splitTimeInput.value='0:15';
   choose(id('clipQuality'),'custom');
   check(visible(id('clipRate')) && id('clipEstimate').textContent.includes('23.1 MB'),'custom size estimate');
+  check(outputEngineSelect.options.length===2 && !visible(id('clipContainer')),'two editing modes');
   choose(outputEngineSelect,'original');
+  check(visible(id('clipContainer')) && id('clipContainer').value==='source' && id('clipContainer').options.length===2,'default original container');
+  choose(id('clipContainer'),'mkv');
+  check(outputEngineSelect.parentElement.nextElementSibling.textContent.includes('輸出 MKV'),'MKV summary');
   check(!visible(id('clipRate'))&&!visible(id('clipQuality'))&&!visible(id('advancedConvertBtn')),'no encoding controls in copy mode');
-  choose(outputEngineSelect,'native');choose(id('clipFormat'),'webm');
+  choose(outputEngineSelect,'native');
+  check(!visible(id('clipContainer')) && visible(id('clipRate')),'restore precise editing controls');
+  choose(id('clipFormat'),'webm');
   check(!visible(id('clipCodec')) && visible(id('clipQuality')),'webm uses VP9');
   editorVideoDuration=0;
   editorPanel.classList.add('hidden');

@@ -29,14 +29,14 @@ function setup() {
   };
   const calls = [], opened = [];
   const context = vm.createContext({
-    masterPercent:()=>100, isAdvanced:true, nativeSourcePath:'source.mp4',editorVideoDuration:10,
+    container:{value:'source'},masterPercent:()=>100, isAdvanced:true, nativeSourcePath:'source.mp4',editorVideoDuration:10,
     volumeEnvelopePoints:[{position:0,gain:165},{position:.5,gain:50},{position:1,gain:0}],
     outputEngineSelect:{value:'native'}, advancedFormat:{value:'mp4'},
     nativeExport:async options=>{calls.push(options);return {filePath:`output-${calls.length}.mp4`}},
     desktopRecorder:{showInFolder:p=>opened.push(p)},
     getEditRange:()=>({start:2,end:8}),
     beginEditorExport:()=>true, endEditorExport:()=>{},
-    document:{getElementById:id=>id.startsWith('clip')?{value:({clipFormat:'mp4',clipCodec:'h264',clipQuality:'balanced'})[id]}:convert,createElement:button},
+    document:{getElementById:id=>id==='clipContainer'?context.container:id.startsWith('clip')?{value:({clipFormat:'mp4',clipCodec:'h264',clipQuality:'balanced'})[id]}:convert,createElement:button},
     splitDownloads:results, editorStatus:{textContent:''}, exportTrimBtn:trim, splitVideoBtn:split, exportVolumeBtn:volume,
     parseEditorTime:Number,splitTimeInput:{value:'5'}
   });
@@ -85,7 +85,8 @@ test('subsequent successful exports replace folder buttons; split retains both n
 
 test('lossless mode never silently discards modified volume nodes', async () => {
   const {context,trim,convert,calls} = setup();
-  context.outputEngineSelect.value = 'native-copy';
+  context.outputEngineSelect.value = 'original';
+  context.container.value = 'mkv';
   await trim.click();
   assert.equal(calls.length,0);
   assert.match(context.editorStatus.textContent,/精準剪輯/);
@@ -95,6 +96,7 @@ test('lossless mode never silently discards modified volume nodes', async () => 
   context.volumeEnvelopePoints.forEach(p=>p.gain=100);
   await trim.click();
   assert.equal(calls[1].copy,true);
+  assert.equal(calls[1].format,'mkv');
   assert.equal(calls[1].volume.length,0);
   assert.match(context.editorStatus.textContent,/未調整音量/);
 });
@@ -197,4 +199,27 @@ test('original format split submits a single job, retains both results and leave
   assert.equal(calls[0].splitAt,5);
   assert.equal(calls[0].copy,true);
   assert.deepEqual(results.children.map(x=>x.title),['one.webm','two.webm']);
+});
+
+test('container applies to fast trim, split and gain but cannot override precise mode',async()=>{
+  const {context,trim,split,volume,calls}=setup();
+  context.outputEngineSelect.value='original';
+  await volume.click();
+  context.container.value='mkv';
+  await volume.click();
+  context.outputEngineSelect.value='native';
+  await volume.click();
+  assert.deepEqual(calls.map(c=>c.format),['mp4','mkv','mp4']);
+  context.volumeEnvelopePoints=[];
+  await trim.click();
+  assert.equal(calls[3].format,'mp4');
+  assert.ok(!calls[3].copy);
+  context.outputEngineSelect.value='original';
+  context.nativeExport=async o=>{calls.push(o);return {filePath:'one.mkv',second:{filePath:'two.mkv'}}};
+  await split.click();
+  assert.equal(calls[4].format,'mkv');
+  context.container.value='source';
+  context.nativeSourcePath='video.mov';
+  await trim.click();
+  assert.equal(calls[5].format,'mp4');
 });
