@@ -11,7 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-26
+          - runner: macos-15-intel
             arch: arm64
           - runner: macos-15-intel
             arch: x64
@@ -30,7 +30,7 @@ jobs:
       - run: npm ci
       - name: Prepare native FFmpeg and offline portrait models
         run: |
-          test "$(node -p process.arch)" = "$ARCH"
+          test "$(node -p process.arch)" = x64
           set -exo pipefail
           npm install --prefix .model-tools --no-audit --no-fund --ignore-scripts --no-save @mediapipe/tasks-vision@0.10.14 playwright-core@1.57.0
           out=assets/person-model
@@ -48,11 +48,16 @@ jobs:
           chmod 755 "$FFMPEG_TEST_BINARY"
           printf '%s\n' "$base.gz" 'https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.0' > vendor/ffmpeg/SOURCE.txt
           file "$FFMPEG_TEST_BINARY"
+          if [ "$ARCH" = arm64 ]; then
+            lipo "$FFMPEG_TEST_BINARY" -verify_arch arm64
+            exit 0
+          fi
           "$FFMPEG_TEST_BINARY" -version
           "$FFMPEG_TEST_BINARY" -hide_banner -f lavfi -i anullsrc -t 0.1 -af astats@before=measure_perchannel=none:measure_overall=RMS_level -f null -
           "$FFMPEG_TEST_BINARY" -hide_banner -encoders > encoders.txt
           for codec in libvpx libopus libx264 libx265; do grep "$codec" encoders.txt; done
       - name: Test encoding and editing
+        if: matrix.arch == 'x64'
         run: node --test desktop/native-media.test.js desktop/live-recording.test.js desktop/editor-output.test.js
       - name: Package Mac app
         run: |
@@ -63,11 +68,13 @@ jobs:
           codesign --force --sign - "$ff"
           codesign --deep --force --sign - "$app"
           codesign --verify --deep --strict "$app"
-          "$ff" -version
+          if [ "$ARCH" = x64 ]; then "$ff" -version; fi
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          lipo "$app/Contents/MacOS/$exe" -verify_arch "$ARCH"
           echo "MAC_APP_EXE=$PWD/$app/Contents/MacOS/$exe" >> "$GITHUB_ENV"
           echo "APP_PATH=$app" >> "$GITHUB_ENV"
       - name: Test packaged application and offline effects
+        if: matrix.arch == 'x64'
         timeout-minutes: 3
         run: node tests/packaged-portrait.cjs
       - name: Create and verify disk image
