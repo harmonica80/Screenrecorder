@@ -12,6 +12,30 @@ const assert=require('node:assert/strict');
     const page=await app.firstWindow();
     await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/index\.html/,{timeout:20000});
     await page.waitForLoadState('load');
+    if(process.env.MAC_APP_EXE){
+      // Reproduce the exact Electron failure through the real packaged IPC bridge.
+      await app.evaluate(({desktopCapturer,systemPreferences})=>{
+        const get=desktopCapturer.getSources, status=systemPreferences.getMediaAccessStatus;
+        globalThis.restoreSources=()=>{
+          desktopCapturer.getSources=get;
+          systemPreferences.getMediaAccessStatus=status;
+        };
+        desktopCapturer.getSources=async()=>{throw Error('Failed to get sources.')};
+        systemPreferences.getMediaAccessStatus=type=>type==='screen'?'denied':status.call(systemPreferences,type);
+      });
+      try{
+        await page.evaluate(()=>{window.pickerResult=chooseDesktopCaptureSource(false)});
+        const grid=page.locator('#desktopSourcePicker [data-grid]');
+        await grid.getByText('開啟螢幕錄製權限').waitFor({timeout:8000});
+        const message=await grid.innerText();
+        assert.match(message,/尚未允許/);
+        assert.match(message,/Mac 系統選擇器/);
+        assert.doesNotMatch(message,/Failed to get sources|Error invoking remote/);
+        await page.locator('#desktopSourcePicker [data-cancel]').click();
+        assert.equal(await page.evaluate(()=>window.pickerResult),false);
+        console.log('Mac picker denial IPC recovery passed');
+      }finally{await app.evaluate(()=>globalThis.restoreSources())}
+    }
     const photoData='data:image/png;base64,'+fs.readFileSync('.portrait-test.png').toString('base64');
     page.on('console',msg=>console.log('Renderer:',msg.text().slice(0,300)));
     const info=await page.evaluate(async data=>{
