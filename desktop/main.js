@@ -43,6 +43,17 @@ const shortcuts = createShortcuts(globalShortcut, key => {
 const recordingIndicator = createRecordingIndicator({ getWindow: () => mainWindow, nativeImage });
 let activeRecording = null;
 let selectedCapture = null;
+const macAdvanced=advancedEdition && process.platform==='darwin';
+const macPicker=macAdvanced && require('./mac-sources').macSources({
+  getSources:opts=>desktopCapturer.getSources(opts),
+  permission:()=>require('electron').systemPreferences.getMediaAccessStatus('screen'),
+  nativeList:type=>listRustSources(pathForRustBinary(),type)
+});
+function listMacSources(kind,rust){
+  selectedCapture=null;
+  installDisplayHandler(false);
+  return macPicker.list(kind,rust);
+}
 let localServer = null;
 let localAppOrigin = '';
 
@@ -183,16 +194,7 @@ function registerRecordingHandlers() {
     return '';
   });
   ipcMain.handle('capture:rust-sources', async (_event, kind) => {
-    if (advancedEdition && process.platform==='darwin') {
-      const screen=kind==='screen';
-      const sources=await desktopCapturer.getSources({types:[screen?'screen':'window'],thumbnailSize:{width:480,height:300}});
-      if(require('electron').systemPreferences.getMediaAccessStatus('screen')==='denied')throw Error('請允許螢幕錄製後按 ⌘Q 再重新開啟。');
-      return sources.flatMap(s=>{
-        const id=screen?s.display_id:s.id.split(':')[1];
-        if(!/^[1-9]\d*$/.test(id))return [];
-        return [{id:(screen?'monitor:':'window:')+id,name:s.name,thumbnail:s.thumbnail.isEmpty()?'':s.thumbnail.toDataURL()}];
-      });
-    }
+    if(macAdvanced)return listMacSources(kind,true);
     if (!advancedEdition || process.platform !== 'win32') throw new Error('原生核心需要 Windows 進階版。');
     const sources = await listRustSources(pathForRustBinary(), kind);
     if (kind === 'screen') {
@@ -232,15 +234,13 @@ function registerRecordingHandlers() {
     await activeRecording.live.pause(!!value);
   });
   ipcMain.handle('capture:list-sources', async (_event, kind) => {
+    if(macAdvanced)return listMacSources(kind,false);
     const types = kind === 'screen' ? ['screen'] : ['window'];
     const sources = await desktopCapturer.getSources({
       types,
       thumbnailSize: { width: 480, height: 300 },
       fetchWindowIcons: true
     });
-    if (advancedEdition && process.platform === 'darwin' && require('electron').systemPreferences.getMediaAccessStatus('screen') === 'denied') {
-      throw new Error('請在「系統設定 → 隱私權與安全性 → 螢幕與系統音訊錄製」允許此程式，再按 ⌘Q 結束後重新開啟。');
-    }
     return sources.map(source => ({
       id: source.id,
       name: source.name,
@@ -249,10 +249,26 @@ function registerRecordingHandlers() {
     }));
   });
 
+  if(macAdvanced){
+    ipcMain.handle('capture:settings',()=>shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'));
+    ipcMain.handle('capture:system-picker',()=>{
+      if(parseInt(process.getSystemVersion(),10)<15)return false;
+      macPicker.clear();
+      selectedCapture=null;
+      installDisplayHandler(true);
+      return true;
+    });
+    ipcMain.handle('capture:clear-picker',()=>{
+      macPicker.clear();
+      selectedCapture=null;
+      installDisplayHandler(false);
+    });
+  }
   ipcMain.handle('capture:select-source', async (_event, selection) => {
+    const source=macAdvanced && !selection?.native ? macPicker.take(selection?.id) : null;
     selectedCapture = {
       id: String(selection?.id || ''),
-      includeAudio: Boolean(selection?.includeAudio)
+      source, includeAudio: Boolean(selection?.includeAudio)
     };
     return Boolean(selectedCapture.id);
   });
@@ -388,22 +404,11 @@ function createWindow() {
   mainWindow.on('closed', () => { if (advancedEdition && process.platform === 'darwin') app.dock.setBadge(''); recordingIndicator.dispose(); shortcuts.clear(); mainWindow = null; });
 }
 
-app.whenReady().then(async () => {
-  if (process.platform === 'win32') app.setAppUserModelId(advancedEdition ? 'tw.shuwen.screenrecorder.advanced' : 'tw.shuwen.screenrecorder.lite');
-  saveSettings = await readSettings(settingsPath()).catch(() => ({}));
-  registerRecordingHandlers();
-  await startLocalAppServer();
-  session.defaultSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
-    return ['media', 'display-capture'].includes(permission) && String(requestingOrigin || '').startsWith(localAppOrigin);
-  });
-  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
-    const isLocalApp = webContents.getURL().startsWith(localAppOrigin);
-    callback(isLocalApp && ['media', 'display-capture'].includes(permission));
-  });
+function installDisplayHandler(useSystemPicker){
   session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
     try {
       if (!selectedCapture?.id) return callback(null);
-      const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } });
+      const sources = macAdvanced ? [selectedCapture.source].filter(Boolean) : await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } });
       const source = sources.find(item => item.id === selectedCapture.id);
       if (!source) return callback(null);
       const response = { video: source };
@@ -417,7 +422,22 @@ app.whenReady().then(async () => {
       selectedCapture = null;
       callback(null);
     }
+  }, macAdvanced ? {useSystemPicker} : {});
+}
+
+app.whenReady().then(async () => {
+  if (process.platform === 'win32') app.setAppUserModelId(advancedEdition ? 'tw.shuwen.screenrecorder.advanced' : 'tw.shuwen.screenrecorder.lite');
+  saveSettings = await readSettings(settingsPath()).catch(() => ({}));
+  registerRecordingHandlers();
+  await startLocalAppServer();
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
+    return ['media', 'display-capture'].includes(permission) && String(requestingOrigin || '').startsWith(localAppOrigin);
   });
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+    const isLocalApp = webContents.getURL().startsWith(localAppOrigin);
+    callback(isLocalApp && ['media', 'display-capture'].includes(permission));
+  });
+  installDisplayHandler(false);
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

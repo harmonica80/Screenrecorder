@@ -3001,7 +3001,8 @@
           canceledError.name = 'AbortError';
           throw canceledError;
         }
-        screenStream = await navigator.mediaDevices.getDisplayMedia(displayMediaOptions);
+        try {screenStream = await navigator.mediaDevices.getDisplayMedia(displayMediaOptions);}
+        finally {if(isMacAdvanced)await desktopRecorder.clearMacPicker().catch(()=>{});}
         if (isMacAdvanced && sysAudioToggle.checked && !screenStream.getAudioTracks().some(t=>t.readyState==='live')) {
           throw new Error('無法取得系統音訊。請允許系統音訊錄製並重新啟動程式，或關閉系統音訊後再錄影。');
         }
@@ -3404,6 +3405,7 @@
           closed=true;
           clearTimeout(timer);
           overlay.remove();
+          if(!result && isMacAdvanced)desktopRecorder.clearMacPicker().catch(()=>{});
           resolve(result);
         }
         function card(source) {
@@ -3433,7 +3435,7 @@
             selecting=true;
             refresh.disabled=true;
             try {
-              await desktopRecorder.selectCaptureSource({id:source.id,includeAudio:sysAudioToggle.checked});
+              await desktopRecorder.selectCaptureSource({id:source.id,native,includeAudio:sysAudioToggle.checked});
               close(true);
             } catch(error) {
               selecting=refresh.disabled=false;
@@ -3441,6 +3443,29 @@
             }
           };
           return button;
+        }
+        function problem(message){
+          if(!isMacAdvanced){grid.textContent=message;return;}
+          const box=document.createElement('div');
+          box.style.cssText='grid-column:1/-1;line-height:1.7;padding:12px';
+          const description=document.createElement('p');
+          description.textContent=message.replace(/^.*?Error invoking remote method '[^']+':\s*(?:Error:\s*)?/,'');
+          const hint=document.createElement('p');
+          hint.textContent='請在「系統設定 → 隱私權與安全性 → 螢幕與系統音訊錄製」允許目前使用的進階版，再按 ⌘Q 完全結束並重新開啟。';
+          box.append(description,hint);
+          function action(title,handler){
+            const button=document.createElement('button');
+            button.type='button';button.textContent=title;
+            button.style.cssText='padding:8px 12px;margin:10px 12px 0 0;background:#eff6ff;color:#1d4ed8;border-radius:8px';
+            button.onclick=async()=>{try{await handler()}catch{description.textContent='請手動開啟系統設定，確認權限後再試。'}};
+            box.append(button);
+          }
+          action('開啟螢幕錄製權限',()=>desktopRecorder.macSettings());
+          if(!native)action('使用 Mac 系統選擇器（macOS 15 以上）',async()=>{
+            if(await desktopRecorder.macSystemPicker())close(true);
+            else description.textContent='此系統版本無法使用系統選擇器，請確認錄製權限後重試。';
+          });
+          grid.replaceChildren(box);
         }
         async function reload(){
           const token=++request;
@@ -3454,7 +3479,7 @@
             request++;
             overlay.style.opacity='1';
             refresh.disabled=false;
-            grid.textContent='讀取逾時，請重新整理。';
+            problem('讀取逾時，請重新整理。');
           },15000);
           try {
             await new Promise(done=>setTimeout(done,100));
@@ -3462,9 +3487,9 @@
             const sources=await (native ? desktopRecorder.listRustSources(kind) : desktopRecorder.listCaptureSources(kind));
             if (closed || token!==request) return;
             grid.replaceChildren(...sources.map(card));
-            if (!sources.length) grid.textContent='找不到可錄製的畫面，請確認視窗已開啟。';
+            if (!sources.length) problem('找不到可錄製的畫面，請確認視窗已開啟。');
           } catch(error){
-            if (!closed && token===request) grid.textContent='無法讀取預覽：'+error.message;
+            if (!closed && token===request) problem('無法讀取預覽：'+error.message);
           } finally {
             clearTimeout(reveal);
             if (token===request) {

@@ -39,6 +39,7 @@ jobs:
           export MACOSX_DEPLOYMENT_TARGET=14.2
           rustc --edition 2021 -O --crate-type staticlib --target "$target-apple-darwin" core.rs -o libcoremac.a
           swiftc -swift-version 5 -target "${target/aarch64/arm64}-apple-macosx14.2" -O -parse-as-library -import-objc-header core.h Capture.swift libcoremac.a -o ../../vendor/native/screenrecorder-native
+      - run: node --test desktop/mac-sources.test.js
       - run: npm ci
       - name: Prepare native FFmpeg and offline portrait models
         run: |
@@ -101,13 +102,13 @@ jobs:
           mkdir dmg
           ditto "$APP_PATH" "dmg/$(basename "$APP_PATH")"
           ln -s /Applications dmg/Applications
-          image="Screenrecorder-Pro-Advanced-0.3.0-beta.11-Mac-$ARCH.dmg"
+          image="Screenrecorder-Pro-Advanced-0.3.0-beta.12-Mac-$ARCH.dmg"
           hdiutil create -volname 'Screenrecorder Pro' -srcfolder dmg -format UDZO "$image"
           hdiutil verify "$image"
           shasum -a 256 "$image"
       - uses: actions/upload-artifact@v4
         with:
-          name: Screenrecorder-Pro-Advanced-0.3.0-beta.11-Mac-${{ matrix.arch }}
+          name: Screenrecorder-Pro-Advanced-0.3.0-beta.12-Mac-${{ matrix.arch }}
           path: '*.dmg'
           if-no-files-found: error
           retention-days: 14

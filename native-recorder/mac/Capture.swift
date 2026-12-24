@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import AVFoundation
 import ScreenCaptureKit
 import VideoToolbox
@@ -214,8 +215,45 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
         stop(1)
     }
 }
+// Use the same identifiers and filters as Capture.start when Chromium cannot enumerate.
+func nativeSources(_ kind:String) async throws {
+    let content=try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
+    var rows=[[String:String]]()
+    let deadline=now()+6
+    func add(_ id:String,_ name:String,_ filter:SCContentFilter) async {
+        var row=["id":id,"name":name,"thumbnail":""]
+        let size=filter.contentRect.size
+        if size.width>0 && size.height>0 && now()<deadline {
+            let cfg=SCStreamConfiguration()
+            let scale=min(400/size.width,250/size.height)
+            cfg.width=max(2,Int(size.width*scale))
+            cfg.height=max(2,Int(size.height*scale))
+            cfg.showsCursor=false
+            if let image=try? await SCScreenshotManager.captureImage(contentFilter:filter,configuration:cfg),
+               let jpeg=NSBitmapImageRep(cgImage:image).representation(using:.jpeg,properties:[.compressionFactor:0.72]){
+                row["thumbnail"]="data:image/jpeg;base64,"+jpeg.base64EncodedString()
+            }
+        }
+        rows.append(row)
+    }
+    if kind=="screen" {
+        for d in content.displays {
+            await add("monitor:\(d.displayID)","螢幕 \(d.displayID) · \(d.width) × \(d.height)",SCContentFilter(display:d,excludingWindows:[]))
+        }
+    } else {
+        for w in content.windows where w.windowLayer==0 && w.frame.width>1 && w.frame.height>1 {
+            let title=[w.owningApplication?.applicationName,w.title].compactMap{$0}.filter{!$0.isEmpty}.joined(separator:" · ")
+            await add("window:\(w.windowID)",title.isEmpty ? "視窗 \(w.windowID)" : title,SCContentFilter(desktopIndependentWindow:w))
+        }
+    }
+    send("sources",["sources":rows])
+}
 @main struct Recorder {
     static func main() async {
+        if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--sources" {
+            do {try await nativeSources(CommandLine.arguments[2]);return}
+            catch {fail(error.localizedDescription)}
+        }
         guard let line=readLine() else {exit(1)}
         do {
             let capture=Capture(try JSONDecoder().decode(Options.self,from:Data(line.utf8)))
