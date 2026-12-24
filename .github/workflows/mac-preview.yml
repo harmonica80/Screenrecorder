@@ -75,7 +75,7 @@ jobs:
         run: node tests/mac-native.cjs
       - name: Test encoding and editing
         if: matrix.arch == 'x64'
-        run: node --test desktop/native-media.test.js desktop/live-recording.test.js desktop/editor-output.test.js
+        run: node --test --test-concurrency=1 desktop/native-media.test.js desktop/live-recording.test.js desktop/editor-output.test.js
       - name: Package Mac app
         run: |
           npx --no-install electron-builder --config desktop/mac-builder.json --mac dir --"$ARCH" --publish never
