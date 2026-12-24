@@ -11,7 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-26
             arch: arm64
           - runner: macos-15-intel
             arch: x64
@@ -49,6 +49,7 @@ jobs:
           printf '%s\n' "$base.gz" 'https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.0' > vendor/ffmpeg/SOURCE.txt
           file "$FFMPEG_TEST_BINARY"
           "$FFMPEG_TEST_BINARY" -version
+          "$FFMPEG_TEST_BINARY" -hide_banner -f lavfi -i anullsrc -t 0.1 -af astats@before=measure_perchannel=none:measure_overall=RMS_level -f null -
           "$FFMPEG_TEST_BINARY" -hide_banner -encoders > encoders.txt
           for codec in libvpx libopus libx264 libx265; do grep "$codec" encoders.txt; done
       - name: Test encoding and editing

@@ -50,7 +50,8 @@ function volumeFilter(points, start, duration = Infinity) {
 
 function rmsReading(log, tag) {
   const lines = log.split('\n');
-  const line = lines.findLast(s => s.includes('astats@' + tag) && s.includes('RMS level dB:'));
+  // FFmpeg 6 logs [before @ ...], later versions log [astats@before @ ...].
+  const line = lines.findLast(s => (s.includes('astats@' + tag) || s.includes('[' + tag + ' @')) && s.includes('RMS level dB:'));
   const value = line?.split('RMS level dB:').pop().trim();
   return value === '-inf' ? -Infinity : Number(value);
 }
