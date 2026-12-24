@@ -1048,6 +1048,7 @@
     const advancedAutoConvert = document.getElementById('advancedAutoConvert');
     const advancedRecordingMode = document.getElementById('advancedRecordingMode');
     const recordingEngine = document.getElementById('recordingEngine');
+    const isMacAdvanced = isAdvanced && desktopRecorder.platform === 'darwin';
     let rustRecording = false;
     let rustPauseBusy = false;
     let rustSettingsState = null;
@@ -1212,6 +1213,16 @@
     function installAdvancedControls() {
       const byId = id => document.getElementById(id);
       const row = el => el.closest('label');
+      if (isMacAdvanced) {
+        recordingEngine.querySelector('[value="rust"]')?.remove();
+        recordingEngine.value='browser';
+        row(recordingEngine).classList.add('mode-hidden');
+        const tip=document.createElement('p');
+        tip.style.cssText='font-size:13px;margin-bottom:10px;line-height:1.6';
+        tip.textContent='Mac 進階版使用相容模式。首次錄影請在「系統設定 → 隱私權與安全性」允許螢幕與系統音訊錄製，並依需要允許麥克風、相機。變更權限後請按 ⌘Q 結束再重開。';
+        row(recordingEngine).after(tip);
+        byId('checkUpdatesBtn').hidden=true;
+      }
       const quality = row(advancedQuality), codec = row(advancedCodec);
       const status = byId('advancedCodecHint');
       const capture = row(encodingPresetSelect);
@@ -1334,7 +1345,7 @@
       if (isAdvanced) {
         document.title = `螢幕錄影工具 Pro 進階版 ${desktopRecorder.version}`;
         document.querySelector('h1').textContent = '螢幕錄影工具 Pro 進階版';
-        document.getElementById('desktopVersionLabel').textContent = `免安裝進階版 v${desktopRecorder.version}`;
+        document.getElementById('desktopVersionLabel').textContent = `${isMacAdvanced ? 'Mac 進階版' : '免安裝進階版'} v${desktopRecorder.version}`;
         document.getElementById('advancedOutputSettings').hidden = false;
         document.getElementById('advancedConvertBtn').hidden = false;
         const notice = document.createElement('div');
@@ -1349,7 +1360,7 @@
           if (editorExportBusy) editorStatus.textContent = text;
         });
       }
-      document.getElementById('privacyNotice').innerHTML = '<strong class="text-slate-700">隱私與使用說明：</strong><br>本軟體為 Windows 免安裝錄影工具。螢幕擷取、攝影機合成與音訊混合均在您的電腦上處理；錄影資料持續寫入您選擇的本機資料夾，依版本與設定儲存影片。錄影長度仍受可用磁碟空間與電腦效能影響。<br>' + (isAdvanced ? '進階版可選擇儲存影片為 MP4/MKV/WebM 三種格式，使用 MP4/MKV 在進行後續影片的分割與剪輯時，能大幅降低影片轉檔的時間。<br>' : '') + '本軟體不會將錄影畫面或音訊上傳至伺服器。檢查更新會連線至 GitHub；部分選用功能可能需要下載外部資源。錄製內容的使用授權與相關責任，請由使用者自行確認。';
+      document.getElementById('privacyNotice').innerHTML = '<strong class="text-slate-700">隱私與使用說明：</strong><br>本軟體為 ' + (isMacAdvanced ? 'macOS' : 'Windows 免安裝') + '錄影工具。螢幕擷取、攝影機合成與音訊混合均在您的電腦上處理；錄影資料持續寫入您選擇的本機資料夾，依版本與設定儲存影片。錄影長度仍受可用磁碟空間與電腦效能影響。<br>' + (isAdvanced ? '進階版可選擇儲存影片為 MP4/MKV/WebM 三種格式，使用 MP4/MKV 在進行後續影片的分割與剪輯時，能大幅降低影片轉檔的時間。<br>' : '') + '本軟體不會將錄影畫面或音訊上傳至伺服器。檢查更新會連線至 GitHub；部分選用功能可能需要下載外部資源。錄製內容的使用授權與相關責任，請由使用者自行確認。';
       document.getElementById('openReleasesBtn').addEventListener('click', () => desktopRecorder.openReleases().catch(error => { document.getElementById('updateCheckStatus').textContent = error.message; }));
       document.getElementById('checkUpdatesBtn').addEventListener('click', async event => {
         const button = event.currentTarget;
@@ -2988,6 +2999,9 @@
           throw canceledError;
         }
         screenStream = await navigator.mediaDevices.getDisplayMedia(displayMediaOptions);
+        if (isMacAdvanced && sysAudioToggle.checked && !screenStream.getAudioTracks().some(t=>t.readyState==='live')) {
+          throw new Error('無法取得系統音訊。請允許系統音訊錄製並重新啟動程式，或關閉系統音訊後再錄影。');
+        }
         previewVideo.srcObject = screenStream;
         if (desktopRecorder && displaySurfaceMode.value === 'region') {
           await previewVideo.play();
@@ -3159,7 +3173,9 @@
         const errMsg = err.message || '';
         const isPermissionBug = errMsg.includes('系統音訊') || errMsg.includes('System Settings') || err.name === 'NotReadableError' || err.name === 'NotAllowedError';
 
-        if (!isPermissionBug && err.name !== 'AbortError') {
+        if (isMacAdvanced && isPermissionBug) {
+          alert('無法開始錄影。請檢查「系統設定 → 隱私權與安全性」中的螢幕與系統音訊錄製、麥克風及相機權限，按 ⌘Q 結束後再開啟。\n' + errMsg);
+        } else if (!isPermissionBug && err.name !== 'AbortError') {
           alert("啟動錄影發生意外錯誤: " + errMsg);
         }
 

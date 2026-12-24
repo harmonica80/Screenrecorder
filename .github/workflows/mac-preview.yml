@@ -1,0 +1,84 @@
+name: Mac Advanced preview
+on:
+  push:
+    branches: [advanced-mac-preview]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      ARCH: ${{ matrix.arch }}
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      FFMPEG_TEST_BINARY: ${{ github.workspace }}/vendor/ffmpeg/ffmpeg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Prepare native FFmpeg and offline portrait models
+        run: |
+          test "$(node -p process.arch)" = "$ARCH"
+          npm install --prefix .model-tools --no-audit --no-fund --ignore-scripts --no-save @mediapipe/tasks-vision@0.10.14 playwright-core@1.57.0
+          out=assets/person-model
+          pkg=.model-tools/node_modules/@mediapipe/tasks-vision
+          mkdir -p "$out" vendor/ffmpeg
+          cp -R "$pkg/vision_bundle.mjs" "$pkg/wasm" "$out/"
+          curl -fsSL --retry 3 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite' -o "$out/portrait.tflite"
+          curl -fsSL --retry 3 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter_landscape/float16/1/selfie_segmenter_landscape.tflite' -o "$out/fast.tflite"
+          curl -fsSL --retry 3 'https://raw.githubusercontent.com/google-ai-edge/mediapipe/master/LICENSE' -o "$out/LICENSE.txt"
+          curl -fsSL --retry 3 'https://raw.githubusercontent.com/scikit-image/scikit-image/v0.21.0/skimage/data/astronaut.png' -o ".portrait-test.png"
+          test "$(git hash-object --no-filters .portrait-test.png)" = 834cda0012478c5edc8d43bade96d315dedeaab4
+          base=https://github.com/eugeneware/ffmpeg-static/releases/download/b6.0/ffmpeg-darwin-$ARCH
+          curl -fsSL --retry 3 "$base.gz" | gzip -dc > "$FFMPEG_TEST_BINARY"
+          curl -fsSL --retry 3 "$base.LICENSE" -o vendor/ffmpeg/LICENSE
+          chmod 755 "$FFMPEG_TEST_BINARY"
+          file "$FFMPEG_TEST_BINARY"
+          "$FFMPEG_TEST_BINARY" -version
+          "$FFMPEG_TEST_BINARY" -hide_banner -encoders > encoders.txt
+          for codec in libvpx libopus libx264 libx265; do grep "$codec" encoders.txt; done
+      - name: Test encoding and editing
+        run: node --test desktop/native-media.test.js desktop/live-recording.test.js desktop/editor-output.test.js
+      - name: Package Mac app
+        run: |
+          npx --no-install electron-builder --config desktop/mac-builder.json --mac dir --"$ARCH" --publish never
+          app="$(find release-mac -maxdepth 2 -name '*.app' -print -quit)"
+          test -d "$app"
+          ff="$app/Contents/Resources/ffmpeg/ffmpeg"
+          codesign --force --sign - "$ff"
+          codesign --deep --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          "$ff" -version
+          exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          echo "MAC_APP_EXE=$PWD/$app/Contents/MacOS/$exe" >> "$GITHUB_ENV"
+          echo "APP_PATH=$app" >> "$GITHUB_ENV"
+      - name: Test packaged application and offline effects
+        timeout-minutes: 3
+        run: node tests/packaged-portrait.cjs
+      - name: Create and verify disk image
+        run: |
+          mkdir dmg
+          ditto "$APP_PATH" "dmg/$(basename "$APP_PATH")"
+          ln -s /Applications dmg/Applications
+          image="Screenrecorder-Pro-Advanced-0.3.0-beta.10-Mac-$ARCH.dmg"
+          hdiutil create -volname 'Screenrecorder Pro' -srcfolder dmg -format UDZO "$image"
+          hdiutil verify "$image"
+          shasum -a 256 "$image"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Screenrecorder-Pro-Advanced-0.3.0-beta.10-Mac-${{ matrix.arch }}
+          path: '*.dmg'
+          if-no-files-found: error
+          retention-days: 14

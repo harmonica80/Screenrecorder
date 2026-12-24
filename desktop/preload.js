@@ -17,6 +17,7 @@ window.addEventListener('error', event => {
 
 contextBridge.exposeInMainWorld('desktopRecorderBridge', {
   isDesktop: true,
+  platform: process.platform,
   edition: ipcRenderer.sendSync('app:edition'),
   importVideo: file => ipcRenderer.invoke('media:import', webUtils.getPathForFile(file)),
   exportNative: options => ipcRenderer.invoke('media:export', options),

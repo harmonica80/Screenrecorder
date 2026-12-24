@@ -11,7 +11,7 @@ function pathForRustBinary() {
 const nativeMedia = advancedEdition ? createNativeMedia(pathForNativeBinary()) : null;
 function pathForNativeBinary() {
   const p = require('node:path');
-  return p.join(app.isPackaged ? process.resourcesPath : p.join(__dirname, '..', 'vendor'), 'ffmpeg', 'ffmpeg.exe');
+  return p.join(app.isPackaged ? process.resourcesPath : p.join(__dirname, '..', 'vendor'), 'ffmpeg', process.platform === 'darwin' ? 'ffmpeg' : 'ffmpeg.exe');
 }
 const { createRecordingIndicator } = require('./recording-indicator');
 const { checkForUpdates, releasesUrl } = require('./updates');
@@ -161,7 +161,8 @@ function registerRecordingHandlers() {
   });
   ipcMain.handle('recording:indicator', (_event, state) => {
     if (!['recording', 'paused', 'idle'].includes(state)) return false;
-    recordingIndicator.setState(state);
+    if (advancedEdition && process.platform === 'darwin') app.dock.setBadge(state === 'idle' ? '' : state === 'paused' ? '暫停' : '錄影');
+    else recordingIndicator.setState(state);
     return true;
   });
   ipcMain.handle('settings:get-folder', () => saveSettings.recordingDirectory || '');
@@ -227,6 +228,9 @@ function registerRecordingHandlers() {
       thumbnailSize: { width: 480, height: 300 },
       fetchWindowIcons: true
     });
+    if (advancedEdition && process.platform === 'darwin' && require('electron').systemPreferences.getMediaAccessStatus('screen') === 'denied') {
+      throw new Error('請在「系統設定 → 隱私權與安全性 → 螢幕與系統音訊錄製」允許此程式，再按 ⌘Q 結束後重新開啟。');
+    }
     return sources.map(source => ({
       id: source.id,
       name: source.name,
@@ -367,7 +371,7 @@ function createWindow() {
   });
   mainWindow.webContents.on('render-process-gone', () => { recordingIndicator.dispose(); shortcuts.clear(); closeActiveRecording().catch(console.error); });
   mainWindow.loadURL(`${localAppOrigin}/index.html`);
-  mainWindow.on('closed', () => { recordingIndicator.dispose(); shortcuts.clear(); mainWindow = null; });
+  mainWindow.on('closed', () => { if (advancedEdition && process.platform === 'darwin') app.dock.setBadge(''); recordingIndicator.dispose(); shortcuts.clear(); mainWindow = null; });
 }
 
 app.whenReady().then(async () => {
@@ -389,7 +393,7 @@ app.whenReady().then(async () => {
       const source = sources.find(item => item.id === selectedCapture.id);
       if (!source) return callback(null);
       const response = { video: source };
-      if (process.platform === 'win32' && selectedCapture.includeAudio && request.audioRequested) {
+      if ((process.platform === 'win32' || (advancedEdition && process.platform === 'darwin')) && selectedCapture.includeAudio && request.audioRequested) {
         response.audio = 'loopback';
       }
       selectedCapture = null;
@@ -415,6 +419,7 @@ app.on('before-quit', event => {
 });
 
 app.on('window-all-closed', () => {
+  if (advancedEdition && process.platform === 'darwin') return; // Dock activation reuses the same origin.
   if (localServer) {
     localServer.close();
     localServer = null;

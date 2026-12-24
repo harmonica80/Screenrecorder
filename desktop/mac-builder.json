@@ -1,0 +1,40 @@
+{
+  "extends": null,
+  "asar": true,
+  "files": [
+    "index.html",
+    "assets/**/*",
+    "!assets/.*",
+    "desktop/**/*",
+    "package.json"
+  ],
+  "appId": "tw.shuwen.screenrecorder.advanced",
+  "productName": "螢幕錄影工具Pro進階版",
+  "extraMetadata": {
+    "name": "screenrecorder-pro-advanced",
+    "version": "0.3.0-beta.10",
+    "edition": "advanced",
+    "description": "螢幕錄影工具 Pro 進階版 macOS"
+  },
+  "directories": {
+    "output": "release-mac"
+  },
+  "extraResources": [
+    {
+      "from": "vendor/ffmpeg",
+      "to": "ffmpeg"
+    }
+  ],
+  "mac": {
+    "target": "dir",
+    "category": "public.app-category.video",
+    "minimumSystemVersion": "14.2.0",
+    "identity": null,
+    "extendInfo": {
+      "NSCameraUsageDescription": "使用攝影機錄製子母畫面。",
+      "NSMicrophoneUsageDescription": "使用麥克風錄製旁白。",
+      "NSAudioCaptureUsageDescription": "錄製電腦播放的系統音訊。",
+      "NSScreenCaptureUsageDescription": "錄製您選擇的螢幕或視窗。"
+    }
+  }
+}

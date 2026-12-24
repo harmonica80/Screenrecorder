@@ -5,8 +5,8 @@ const assert=require('node:assert/strict');
 
 (async()=>{
   const dir=path.resolve('release-advanced/win-unpacked');
-  const exe=fs.readdirSync(dir).find(x=>x.endsWith('.exe') && !x.startsWith('chrome'));
-  const app=await _electron.launch({executablePath:path.join(dir,exe),timeout:45000});
+  const exe=process.env.MAC_APP_EXE || fs.readdirSync(dir).find(x=>x.endsWith('.exe') && !x.startsWith('chrome'));
+  const app=await _electron.launch({executablePath:process.env.MAC_APP_EXE || path.join(dir,exe),timeout:45000});
   try{
     assert.equal(await app.evaluate(({app})=>app.isPackaged),true);
     const page=await app.firstWindow();
@@ -16,6 +16,10 @@ const assert=require('node:assert/strict');
     page.on('console',msg=>console.log('Renderer:',msg.text().slice(0,300)));
     const info=await page.evaluate(async data=>{
       const check=(ok,msg)=>{if(!ok)throw Error(msg)};
+      if (navigator.platform.startsWith('Mac')) {
+        check(isMacAdvanced && recordingEngine.value==='browser' && recordingEngine.options.length===1,'Mac capture engine');
+        check(document.getElementById('desktopVersionLabel').textContent.includes('Mac'),'Mac edition');
+      }
       const response=await fetch('/assets/person-model/vision_bundle.mjs',{method:'HEAD'});
       const type=response.headers.get('content-type');
       check(response.ok && /javascript/.test(type),'Module type '+type);
