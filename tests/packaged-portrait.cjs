@@ -17,7 +17,10 @@ const assert=require('node:assert/strict');
     const info=await page.evaluate(async data=>{
       const check=(ok,msg)=>{if(!ok)throw Error(msg)};
       if (navigator.platform.startsWith('Mac')) {
-        check(isMacAdvanced && recordingEngine.value==='browser' && recordingEngine.options.length===1,'Mac capture engine');
+        check(isMacAdvanced && recordingEngine.value==='browser' && recordingEngine.options.length===2,'Mac capture engine');
+        recordingEngine.value='rust';recordingEngine.dispatchEvent(new Event('change'));
+        check(!document.getElementById('rustEngineSettings').hidden && document.getElementById('watermarkPanel').classList.contains('mode-hidden'),'Mac native controls');
+        recordingEngine.value='browser';recordingEngine.dispatchEvent(new Event('change'));
         check(document.getElementById('desktopVersionLabel').textContent.includes('Mac'),'Mac edition');
       }
       const response=await fetch('/assets/person-model/vision_bundle.mjs',{method:'HEAD'});

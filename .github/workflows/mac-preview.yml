@@ -27,6 +27,18 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - name: Compile and test Rust clock, Swift capture bridge and native muxer
+        run: |
+          cd native-recorder/mac
+          mkdir -p ../../vendor/native
+          target=x86_64
+          if [ "$ARCH" = arm64 ]; then target=aarch64; fi
+          rustup target add "$target-apple-darwin"
+          rustc --edition 2021 --test core.rs -o clock-tests
+          ./clock-tests
+          export MACOSX_DEPLOYMENT_TARGET=14.2
+          rustc --edition 2021 -O --crate-type staticlib --target "$target-apple-darwin" core.rs -o libcoremac.a
+          swiftc -swift-version 5 -target "${target/aarch64/arm64}-apple-macosx14.2" -O -parse-as-library -import-objc-header core.h Capture.swift libcoremac.a -o ../../vendor/native/screenrecorder-native
       - run: npm ci
       - name: Prepare native FFmpeg and offline portrait models
         run: |
@@ -56,6 +68,10 @@ jobs:
           "$FFMPEG_TEST_BINARY" -hide_banner -f lavfi -i anullsrc -t 0.1 -af astats@before=measure_perchannel=none:measure_overall=RMS_level -f null -
           "$FFMPEG_TEST_BINARY" -hide_banner -encoders > encoders.txt
           for codec in libvpx libopus libx264 libx265; do grep "$codec" encoders.txt; done
+      - name: Exercise real Mac writer, pause timeline and mux without screen permissions
+        if: matrix.arch == 'x64'
+        timeout-minutes: 2
+        run: node tests/mac-native.cjs
       - name: Test encoding and editing
         if: matrix.arch == 'x64'
         run: node --test desktop/native-media.test.js desktop/live-recording.test.js desktop/editor-output.test.js
@@ -65,6 +81,9 @@ jobs:
           app="$(find release-mac -maxdepth 2 -name '*.app' -print -quit)"
           test -d "$app"
           ff="$app/Contents/Resources/ffmpeg/ffmpeg"
+          core="$app/Contents/Resources/native/screenrecorder-native"
+          lipo "$core" -verify_arch "$ARCH"
+          codesign --force --sign - "$core"
           codesign --force --sign - "$ff"
           codesign --deep --force --sign - "$app"
           codesign --verify --deep --strict "$app"
@@ -82,13 +101,13 @@ jobs:
           mkdir dmg
           ditto "$APP_PATH" "dmg/$(basename "$APP_PATH")"
           ln -s /Applications dmg/Applications
-          image="Screenrecorder-Pro-Advanced-0.3.0-beta.10-Mac-$ARCH.dmg"
+          image="Screenrecorder-Pro-Advanced-0.3.0-beta.11-Mac-$ARCH.dmg"
           hdiutil create -volname 'Screenrecorder Pro' -srcfolder dmg -format UDZO "$image"
           hdiutil verify "$image"
           shasum -a 256 "$image"
       - uses: actions/upload-artifact@v4
         with:
-          name: Screenrecorder-Pro-Advanced-0.3.0-beta.10-Mac-${{ matrix.arch }}
+          name: Screenrecorder-Pro-Advanced-0.3.0-beta.11-Mac-${{ matrix.arch }}
           path: '*.dmg'
           if-no-files-found: error
           retention-days: 14

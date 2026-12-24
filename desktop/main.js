@@ -6,7 +6,7 @@ const { createLiveRecording } = require('./live-recording');
 const { resolveCamera, validateRustOptions, listRustSources, createRustRecording } = require('./rust-recorder');
 function pathForRustBinary() {
   const p = require('node:path');
-  return p.join(app.isPackaged ? process.resourcesPath : p.join(__dirname, '..', 'vendor'), 'native', 'screenrecorder-native.exe');
+  return p.join(app.isPackaged ? process.resourcesPath : p.join(__dirname, '..', 'vendor'), 'native', process.platform==='darwin'?'screenrecorder-native':'screenrecorder-native.exe');
 }
 const nativeMedia = advancedEdition ? createNativeMedia(pathForNativeBinary()) : null;
 function pathForNativeBinary() {
@@ -183,6 +183,16 @@ function registerRecordingHandlers() {
     return '';
   });
   ipcMain.handle('capture:rust-sources', async (_event, kind) => {
+    if (advancedEdition && process.platform==='darwin') {
+      const screen=kind==='screen';
+      const sources=await desktopCapturer.getSources({types:[screen?'screen':'window'],thumbnailSize:{width:480,height:300}});
+      if(require('electron').systemPreferences.getMediaAccessStatus('screen')==='denied')throw Error('請允許螢幕錄製後按 ⌘Q 再重新開啟。');
+      return sources.flatMap(s=>{
+        const id=screen?s.display_id:s.id.split(':')[1];
+        if(!/^[1-9]\d*$/.test(id))return [];
+        return [{id:(screen?'monitor:':'window:')+id,name:s.name,thumbnail:s.thumbnail.isEmpty()?'':s.thumbnail.toDataURL()}];
+      });
+    }
     if (!advancedEdition || process.platform !== 'win32') throw new Error('原生核心需要 Windows 進階版。');
     const sources = await listRustSources(pathForRustBinary(), kind);
     if (kind === 'screen') {
@@ -256,7 +266,11 @@ function registerRecordingHandlers() {
     if (format !== 'webm') await fs.access(pathForNativeBinary());
     let rustOptions = null;
     if (options.engine === 'rust') {
-      if (!advancedEdition || process.platform !== 'win32') throw new Error('原生核心需要 Windows 進階版。');
+      if (!advancedEdition || !['darwin','win32'].includes(process.platform)) throw new Error('需要桌面進階版。');
+      if(process.platform==='darwin'){
+        if(options.camera||options.watermark||options.software)throw Error('攝影機、浮水印或指定軟體編碼請使用相容模式。');
+        if(options.microphone && !await require('electron').systemPreferences.askForMediaAccess('microphone'))throw Error('請在系統設定中允許麥克風，或取消錄製麥克風。');
+      }
       await fs.access(pathForRustBinary());
       if (options.camera?.processed === true) options.camera.device = 'processed';
       else if (options.camera) options.camera.device = await resolveCamera(pathForNativeBinary(), options.camera.device);

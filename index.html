@@ -1214,12 +1214,11 @@
       const byId = id => document.getElementById(id);
       const row = el => el.closest('label');
       if (isMacAdvanced) {
-        recordingEngine.querySelector('[value="rust"]')?.remove();
-        recordingEngine.value='browser';
-        row(recordingEngine).classList.add('mode-hidden');
+        row(byId('rustEncoderMode')).classList.add('mode-hidden');
+        byId('rustEngineSettings').lastElementChild.textContent='Mac 原生核心使用 VideoToolbox 自動選擇編碼器。錄製時編碼，停止後封裝 MP4／MKV。每個音源每小時暫存約 0.7 GB，請預留影片副本空間。攝影機、浮水印、框選及 WebM 請用相容模式。';
         const tip=document.createElement('p');
         tip.style.cssText='font-size:13px;margin-bottom:10px;line-height:1.6';
-        tip.textContent='Mac 進階版使用相容模式。首次錄影請在「系統設定 → 隱私權與安全性」允許螢幕與系統音訊錄製，並依需要允許麥克風、相機。變更權限後請按 ⌘Q 結束再重開。';
+        tip.textContent='首次錄影請在「系統設定 → 隱私權與安全性」允許螢幕與系統音訊錄製，並依需要允許麥克風、相機。變更權限後請按 ⌘Q 結束再重開。';
         row(recordingEngine).after(tip);
         byId('checkUpdatesBtn').hidden=true;
       }
@@ -1236,6 +1235,10 @@
       let previousNative = false, savedFormat, savedSurface;
       function sync() {
         const native = recordingEngine.value === 'rust';
+        if (isMacAdvanced) {
+          for(const id of ['watermarkPanel','cameraTogglePanel','cameraControls'])hide(byId(id),native);
+          if(native && cameraToggle.checked)cameraToggle.click();
+        }
         if (native !== previousNative) {
           if (native) {
             savedFormat = advancedFormat.value;
@@ -1269,7 +1272,7 @@
         hide(row(advancedAutoConvert), !post);
         hide(capture,native);
         hide(micDeviceSelect,native);
-        micDeviceSelect.previousElementSibling.textContent=native?'使用 Windows 預設麥克風':'加入您的語音旁白解說';
+        micDeviceSelect.previousElementSibling.textContent=native?(isMacAdvanced?'使用 Mac 預設麥克風':'使用 Windows 預設麥克風'):'加入您的語音旁白解說';
         const effect=backgroundEffectSelect.value;
         hide(row(cameraQualitySelect).parentElement,native && effect==='none');
         byId('virtualPhotoRow').hidden=effect!=='image';
@@ -1288,7 +1291,7 @@
         [...encodingPresetSelect.options].forEach((o,i)=>{
           o.textContent=mp4Capture ? (o.value==='auto'?'預設 · ':'')+rates[o.value]+' Mbps' : originalNames[i];
         });
-        const msg = native ? '即時儲存 '+format.toUpperCase()+'。'+(customRate?'錄影使用指定的位元率。':'') :
+        const msg = native ? (isMacAdvanced?'錄製中編碼，停止後封裝為 ':'即時儲存 ')+format.toUpperCase()+'。'+(customRate?'錄影使用指定的位元率。':'') :
           web ? '直接儲存 WebM，不需轉檔。' :
           manual ? '只儲存 WebM，稍後可在剪輯區手動轉檔。' :
           post ? '停止後另外產生 '+format.toUpperCase()+'，並保留 WebM 原始檔。' :
@@ -2902,7 +2905,7 @@
     async function startRustRecording() {
       const mbps=nativeRate.value==='auto' ? null : Number(nativeRate.value==='custom' ? nativeMbps.value : nativeRate.value);
       if (mbps!==null && (!Number.isInteger(mbps)||mbps<1||mbps>50)) throw new Error('位元率請輸入 1～50 的整數。');
-      const watermark=nativeWatermark();
+      const watermark=isMacAdvanced?null:nativeWatermark();
       if (displaySurfaceMode.value === 'region') throw new Error('Rust 原生模式請選擇整個螢幕或應用程式視窗；自訂範圍請使用相容模式。');
       if (advancedFormat.value === 'webm') throw new Error('請選擇 MP4 或 MKV。');
       isPreparing = true;
@@ -2931,7 +2934,7 @@
         engine:'rust',camera,watermark,fps:Number(nativeFps.value),mbps, suggestedName:`${getRecordingBaseName()}.${advancedFormat.value}`,
         format:advancedFormat.value, quality:advancedQuality.value, codec:advancedCodec.value,
         systemAudio:sysAudioToggle.checked, microphone:micToggle.checked,
-        software:document.getElementById('rustEncoderMode').value === 'software'
+        software:!isMacAdvanced && document.getElementById('rustEncoderMode').value === 'software'
       });
       if (prepared.canceled) { const error = new Error('已取消儲存'); error.name = 'AbortError'; throw error; }
       desktopPendingPath = prepared.filePath;
