@@ -45,7 +45,7 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
         let scale=min(1.0,4096.0/Double(max(w,h)))
         width=max(2,Int(Double(w)*scale)/2*2)
         height=max(2,Int(Double(h)*scale)/2*2)
-        rate=o.mbps ?? min(50,max(2,Int(Double(width*height*o.fps)*(o.quality=="high" ? 0.24 : o.quality=="small" ? 0.07 : 0.14)/1000000)))
+        rate=o.mbps ?? (o.quality=="high" ? 8 : o.quality=="small" ? 2 : 4)
         try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
         writer=try AVAssetWriter(outputURL:URL(fileURLWithPath:base+".mov"),fileType:.mov)
         let codec:AVVideoCodecType=o.codec=="h265" ? .hevc : .h264

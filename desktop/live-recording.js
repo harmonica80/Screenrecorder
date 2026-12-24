@@ -10,6 +10,11 @@ function createLiveRecording(binary, filePath, { format, quality = 'balanced', c
   else {
     const hevc = codec === 'h265';
     args.push('-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2', '-c:v', hevc ? 'libx265' : 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-crf', String(({ high:18, balanced:23, small:28 }[quality] ?? 23) + (hevc ? 5 : 0)), '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k');
+    if (process.platform === 'darwin') {
+      // Constrained CRF keeps still slides cheap, while bounding long motion bursts.
+      const cap=quality==='high'?8:quality==='small'?2:4;
+      args.push('-maxrate',cap+'M','-bufsize',(cap*2)+'M');
+    }
     if (hevc) args.push('-x265-params','pools=2:frame-threads=2:log-level=error');
     if (format === 'mp4') {
       if (hevc) args.push('-tag:v','hvc1');

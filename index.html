@@ -1065,9 +1065,19 @@
     const nativeMbps = document.getElementById('nativeMbps');
     const nativeFps = document.getElementById('nativeFps');
     let nativeSummary = '';
+    function macRateEstimate(rate){
+      const audio=micToggle.checked || sysAudioToggle.checked ? 0.16 : 0;
+      const perMinute=(rate+audio)*7.5;
+      return '以 '+rate+' Mbps 估算，約 '+perMinute.toFixed(1)+' MB／分鐘、'+(perMinute*60/1000).toFixed(2)+' GB／小時。實際大小依畫面變化而定。';
+    }
+    function macQualityRate(){return advancedQuality.value==='high'?8:advancedQuality.value==='small'?2:4}
     function refreshNativeRate() {
       document.getElementById('nativeCustomRow').hidden = nativeRate.value !== 'custom';
       const mbps = Number(nativeRate.value === 'custom' ? nativeMbps.value : nativeRate.value);
+      if(isMacAdvanced && (nativeRate.value==='auto'||(Number.isInteger(mbps)&&mbps>=1&&mbps<=50))){
+        document.getElementById('nativeEstimate').textContent=macRateEstimate(nativeRate.value==='auto'?macQualityRate():mbps);
+        return;
+      }
       document.getElementById('nativeEstimate').textContent = nativeRate.value === 'auto'
         ? '由輸出畫質與編碼器決定。若要指定錄影位元率，請改選其他項目。'
         : Number.isInteger(mbps) && mbps >= 1 && mbps <= 50
@@ -1297,11 +1307,20 @@
           post ? '停止後另外產生 '+format.toUpperCase()+'，並保留 WebM 原始檔。' :
           retain ? '直接封裝為 MKV，保留擷取畫質。' :
           '錄製時同步編碼為 '+format.toUpperCase()+'，會增加 CPU 負擔。';
-        status.textContent=msg;
+        const limited=isMacAdvanced && !native && !web && !post && !retain;
+        status.textContent=limited ? '即時編碼，影像位元率上限 '+macQualityRate()+' Mbps。'+macRateEstimate(macQualityRate()) : msg;
+        if(isMacAdvanced){
+          for(const option of advancedQuality.options){
+            const name={balanced:'平衡',high:'高畫質',small:'較小檔案'}[option.value];
+            const rate={balanced:4,high:8,small:2}[option.value];
+            if(name)option.textContent=name+((limited||native)?'（'+rate+' Mbps）':'');
+          }
+        }
         if (!isRecording && !isPreparing) encodingStatus.textContent = native ? '' :
           mp4Capture ? '此處控制壓縮前段的 VP8 擷取品質，成品編碼由上方設定。' : '開始錄影時會顯示實際擷取格式。';
         refreshNativeRate();
       }
+      if(isMacAdvanced)for(const el of [advancedQuality,sysAudioToggle,micToggle])el.addEventListener('change',sync);
       for (const el of [recordingEngine,advancedFormat,advancedCodec,advancedRecordingMode,
         advancedAutoConvert,nativeRate,backgroundEffectSelect,cameraBorderSelect,encodingPresetSelect,displaySurfaceMode]) {
         el.addEventListener('change',sync);
