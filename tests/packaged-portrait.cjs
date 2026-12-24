@@ -42,8 +42,14 @@ const assert=require('node:assert/strict');
       const check=(ok,msg)=>{if(!ok)throw Error(msg)};
       if (navigator.platform.startsWith('Mac')) {
         check(isMacAdvanced && recordingEngine.value==='browser' && recordingEngine.options.length===2,'Mac capture engine');
+        const hint=document.getElementById('advancedCodecHint');
+        for(const [value,rate] of [['small',2],['high',8],['balanced',4]]){
+          advancedQuality.value=value;advancedQuality.dispatchEvent(new Event('change'));
+          check(hint.textContent.includes(rate+' Mbps') && hint.textContent.includes('GB／小時'),'Mac live size estimate '+value);
+        }
         recordingEngine.value='rust';recordingEngine.dispatchEvent(new Event('change'));
         check(!document.getElementById('rustEngineSettings').hidden && document.getElementById('watermarkPanel').classList.contains('mode-hidden'),'Mac native controls');
+        check(document.getElementById('nativeEstimate').textContent.includes('4 Mbps'),'Mac native balanced rate');
         recordingEngine.value='browser';recordingEngine.dispatchEvent(new Event('change'));
         check(document.getElementById('desktopVersionLabel').textContent.includes('Mac'),'Mac edition');
       }
