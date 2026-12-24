@@ -12,7 +12,7 @@
   <script src="assets/camera-effects.js"></script>
   <script src="assets/rvm-matting.js"></script>
   <style>
-    .mode-hidden, #advancedOutputSettings [hidden], #editorEncodingOptions[hidden] { display:none !important }
+    .mode-hidden, #advancedOutputSettings [hidden], #editorEncodingOptions[hidden], #editorEncodingOptions [hidden] { display:none !important }
     #advancedOutputSettings select, #editorEncodingOptions select { max-width:100%;padding:4px 6px;border-radius:5px; }
     #advancedOutputSettings label { line-height:1.9 }
     #editorEncodingOptions {margin:10px 0;padding:8px 12px;background:#eef2ff;border-radius:8px;font-size:14px}
@@ -352,7 +352,7 @@
             <p style="font-size:12px;margin-top:6px">支援螢幕或視窗、即時儲存 MP4／MKV、系統音訊及預設麥克風。請在錄影前拖曳子母畫面並設定姓名牌與浮水印。錄製期間位置固定，不顯示即時預覽。原始背景使用 Windows 原生攝影機。背景特效僅處理攝影機畫面，會增加運算負擔。框選範圍與 WebM 請使用相容模式。音訊暫存每小時每個立體聲來源約需 0.7 GB。</p>
           </div>
           <label style="display:block;margin-bottom:8px">錄影方式 <select id="advancedRecordingMode"><option value="direct">即時儲存所選格式（預設）</option><option value="post">先錄 WebM，停止後再轉檔</option></select></label>
-          <label>錄影／輸出格式 <select id="advancedFormat"><option value="mp4">MP4</option><option value="mkv">MKV</option><option value="webm">WebM（即時錄影保留原編碼）</option></select></label>
+          <label>錄影格式 <select id="advancedFormat"><option value="mp4">MP4</option><option value="mkv">MKV</option><option value="webm">WebM（即時錄影保留原編碼）</option></select></label>
           <label style="display:block;margin-top:8px">影片編碼 <select id="advancedCodec"><option value="auto">預設（MP4：H.264；MKV 即時：保留原編碼）</option><option value="h264">H.264（相容性佳）</option><option value="h265">H.265／HEVC（節省空間，較耗 CPU）</option></select></label>
           <p id="advancedCodecHint" style="font-size:12px;margin-top:6px">H.265 使用軟體編碼，支援 MP4／MKV；播放相容性依裝置而異，檔案大小仍取決於內容與畫質。MKV 無損封裝會保留原編碼，不套用此選項。</p>
           <label style="display:block;margin-top:8px">輸出畫質 <select id="advancedQuality"><option value="balanced">平衡</option><option value="high">高畫質</option><option value="small">較小檔案</option></select></label>
@@ -1408,7 +1408,7 @@
     outputEngineSelect.value = window.recordingPreferences.storage.getItem('screenRecorderOutputEngine') || 'fast';
     outputEngineSelect.addEventListener('change', () => window.recordingPreferences.storage.setItem('screenRecorderOutputEngine', outputEngineSelect.value));
     if (desktopRecorder) {
-      outputEngineSelect.innerHTML = isAdvanced ? '<option value="native">精準剪輯（重新編碼，可調音量）</option><option value="original">保留原畫質（沿用來源格式）</option><option value="native-copy">保留原畫質（封裝為 MKV）</option>' : '<option value="compatible">本機輸出（依片段長度播放，直接存檔）</option>';
+      outputEngineSelect.innerHTML = isAdvanced ? '<option value="native">精準剪輯（重新編碼，可調音量）</option><option value="original">保留原畫質（沿用來源格式，MOV 轉 MP4）</option><option value="native-copy">保留原畫質（封裝為 MKV）</option>' : '<option value="compatible">本機輸出（依片段長度播放，直接存檔）</option>';
       outputEngineSelect.value = isAdvanced ? 'native' : 'compatible';
       outputEngineSelect.parentElement.nextElementSibling.textContent = '輕量版以本機播放重新輸出 WebM，不需下載轉檔引擎。輸出時間接近片段長度；音量節點會套用至輸出影片，完成後可開啟檔案所在資料夾。';
       editorPanel.querySelector('p').textContent = '裁切、分割與音量調整在本機重新輸出影片。';
@@ -3604,6 +3604,7 @@
       editorStatus.textContent = '正在讀取影片資訊…';
       recordedDurationSeconds = fallbackDuration;
       editorVideoDuration = 0;
+      updateClipEstimate();
       let editorInitialized = false;
       const setEditorDuration = () => {
         if (loadGeneration !== editorLoadGeneration) return;
@@ -4431,6 +4432,7 @@
       const rect = timelineTrack.getBoundingClientRect();
       playbackVideo.currentTime = Math.max(0, Math.min(editorVideoDuration, (event.clientX - rect.left) / rect.width * editorVideoDuration));
       splitTimeInput.value = formatEditorTime(playbackVideo.currentTime);
+      if(isAdvanced)updateClipEstimate();
       updateTimelineSelection();
     });
     timelinePlayhead.addEventListener('click', event => event.stopPropagation());

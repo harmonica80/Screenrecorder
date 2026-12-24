@@ -54,10 +54,12 @@ test('native engine converts formats, preserves source and names, applies audio 
       assert.ok(frames(clip.filePath).length>30);
       const rateOut=await engine.export(source,out,{format,mbps:2,end:1});
       assert.ok(rateOut.bytesWritten>0);
-      if(format!=='webm'){
-        const parts=await engine.export(source,path.join(dir,'原畫質_第1段.'+format),{format,copy:true,splitAt:1.35});
-        assert.deepEqual([...frames(parts.filePath),...frames(parts.second.filePath)],frames(source));
-        await assert.rejects(engine.export(source,out,{format,copy:true,splitAt:3.95}),/關鍵影格/);
+      {
+        const splitSource=format==='webm'?path.join(dir,'分割來源.webm'):source;
+        if(format==='webm')ff(['-i',source,'-c:v','libvpx','-g','30','-c:a','copy',splitSource]);
+        const parts=await engine.export(splitSource,path.join(dir,'原畫質_第1段.'+format),{format,copy:true,splitAt:1.35});
+        assert.deepEqual([...frames(parts.filePath),...frames(parts.second.filePath)],frames(splitSource));
+        await assert.rejects(engine.export(splitSource,out,{format,copy:true,splitAt:3.95}),/關鍵影格/);
       }
     }
     assert.throws(()=>buildArgs(input,'out.mp4',{format:'mp4',mbps:51}));

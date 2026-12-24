@@ -36,10 +36,11 @@ function setup() {
     desktopRecorder:{showInFolder:p=>opened.push(p)},
     getEditRange:()=>({start:2,end:8}),
     beginEditorExport:()=>true, endEditorExport:()=>{},
-    document:{getElementById:()=>convert,createElement:button},
+    document:{getElementById:id=>id.startsWith('clip')?{value:({clipFormat:'mp4',clipCodec:'h264',clipQuality:'balanced'})[id]}:convert,createElement:button},
     splitDownloads:results, editorStatus:{textContent:''}, exportTrimBtn:trim, splitVideoBtn:split, exportVolumeBtn:volume,
     parseEditorTime:Number,splitTimeInput:{value:'5'}
   });
+  vm.runInContext(block('    const clipField=', '    function updateClipEstimate()'),context);
   vm.runInContext(block('    function getNativeVolumeEnvelope()', '    async function renderEditedClip('),context);
   vm.runInContext(block('    function clearEditorDownloads()', '    let previewStopTimer;'),context);
   vm.runInContext(block("    document.getElementById('advancedConvertBtn').addEventListener('click'", '    function clearFinishedRecording()'),context);
@@ -58,6 +59,9 @@ test('complete conversion and precise trim send identical absolute volume nodes'
   assert.equal(calls[0].end,undefined);
   assert.equal(calls[1].start,2);
   assert.equal(calls[1].end,8);
+  assert.equal(calls[2].audioOnly,true);
+  assert.equal(calls[2].start,undefined);
+  assert.equal(calls[2].end,undefined);
 });
 
 test('subsequent successful exports replace folder buttons; split retains both new results', async () => {
@@ -84,7 +88,7 @@ test('lossless mode never silently discards modified volume nodes', async () => 
   context.outputEngineSelect.value = 'native-copy';
   await trim.click();
   assert.equal(calls.length,0);
-  assert.match(context.editorStatus.textContent,/原生精準輸出/);
+  assert.match(context.editorStatus.textContent,/精準剪輯/);
   // Full format conversion is always encoded, not remuxed.
   await convert.click();
   assert.equal(calls[0].volume.length,3);
@@ -178,4 +182,19 @@ test('preview matches the master × local curve, bypasses only for listening, an
   assert.equal(controls.editorMasterGain.value,'200');
   assert.equal(sources,1);
   assert.equal(ctx.editorStatus.textContent,undefined);
+});
+
+test('original format split submits a single job, retains both results and leaves input alone',async()=>{
+  const {context,split,results}=setup();
+  context.nativeSourcePath='source.webm';
+  context.outputEngineSelect.value='original';
+  context.volumeEnvelopePoints=[];
+  const calls=[];
+  context.nativeExport=async o=>{calls.push(o);return {filePath:'one.webm',second:{filePath:'two.webm'}}};
+  await split.click();
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].format,'webm');
+  assert.equal(calls[0].splitAt,5);
+  assert.equal(calls[0].copy,true);
+  assert.deepEqual(results.children.map(x=>x.title),['one.webm','two.webm']);
 });
