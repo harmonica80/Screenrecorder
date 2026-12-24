@@ -36,7 +36,7 @@ window.createCameraCompositor = function () {
         for(int i=0;i<32;i++){
           float theta=float(i)*2.399963;
           vec2 offset=vec2(cos(theta),sin(theta))*sqrt((float(i)+0.5)/32.0);
-          bg+=texture(backdrop,uv+offset*stepSize).rgb;
+          bg+=texture(foreground,uv+offset*stepSize).rgb;
         }
         bg/=32.0;
       } else {
@@ -63,8 +63,9 @@ window.createCameraCompositor = function () {
     const {width:w,height:h}=ctx.canvas;
     if(canvas.width!==w || canvas.height!==h){canvas.width=w;canvas.height=h;}
     gl.viewport(0,0,w,h);
+    gl.uniform1i(loc('backdrop'),mode===2?2:0);
     [fg,matte,bg].forEach((src,i)=>{
-      if(i===2 && mode===2 && src===lastPhoto) return;
+      if(i===2 && (mode!==2 || src===lastPhoto))return;
       gl.activeTexture(gl.TEXTURE0+i);
       gl.bindTexture(gl.TEXTURE_2D,textures[i]);
       gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,src);

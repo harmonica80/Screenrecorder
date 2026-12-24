@@ -40,7 +40,38 @@ const assert=require('node:assert/strict');
           }
         }
       }finally{result.close();}
-      return {type,origin:location.origin,version:window.desktopRecorderBridge.version};
+      // Exercise both packaged worker models on real pixels.
+      for (const fast of [false,true]){
+        const masks=await getPortrait(canvas,fast,segmentationGeneration);
+        const mask=writeStabilizedMatte({confidenceMasks:masks});
+        check(mask.getContext('2d').getImageData(225,110,1,1).data[3]>180,'worker portrait '+fast);
+        stopSegmentationLoop();
+      }
+      // Simulate slow inference. Frame contents must continue changing without
+      // accepting a second mask, including under a blocked RVM edge task.
+      cameraStream=canvas.captureStream(30);
+      webcamVideo.srcObject=cameraStream;
+      await webcamVideo.play();
+      backgroundEffectSelect.value='remove';
+      for(const mode of ['quality','performance','rvm']){
+        segmentationQualitySelect.value=mode;
+        isSegmenting=true;
+        ctx.fillStyle='red';ctx.fillRect(0,0,512,512);
+        await wait(90);
+        acceptMatte({confidenceMasks:[{width:2,height:2,getAsFloat32Array:()=>new Float32Array([1,1,1,1])}]});
+        const stamp=lastMatteAt;
+        const sample=()=>webcamEffectCtx.getImageData(200,200,1,1).data;
+        check(sample()[0]>180,'first frame '+mode);
+        ctx.fillStyle='blue';ctx.fillRect(0,0,512,512);
+        for(let i=0;i<15 && sample()[2]<180;i++){await wait(18);cameraTick();}
+        check(lastMatteAt===stamp && sample()[2]>180,'waiting for inference froze video '+mode);
+        lastMatteAt=performance.now()-500;
+        renderEffectPreview();
+        check(!effectReady && sample()[3]===0,'stale matte '+mode);
+        stopSegmentationLoop();
+      }
+      cameraStream.getTracks().forEach(t=>t.stop());webcamVideo.srcObject=null;cameraStream=null;
+      return {latencyChecks:'portrait workers and live frames while masks pending passed',type,origin:location.origin,version:window.desktopRecorderBridge.version};
     },photoData);
     console.log('Packaged offline portrait and damaged RVM mask regression passed',info);
   }finally{await app.close();}

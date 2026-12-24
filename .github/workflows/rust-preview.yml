@@ -39,6 +39,7 @@ jobs:
           Copy-Item "$pkg/vision_bundle.mjs" $out
           Copy-Item "$pkg/wasm" $out -Recurse
           Invoke-WebRequest 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite' -OutFile "$out/portrait.tflite" -MaximumRetryCount 3
+          Invoke-WebRequest 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter_landscape/float16/1/selfie_segmenter_landscape.tflite' -OutFile "$out/fast.tflite" -MaximumRetryCount 3
           Invoke-WebRequest 'https://raw.githubusercontent.com/google-ai-edge/mediapipe/master/LICENSE' -OutFile "$out/LICENSE.txt" -MaximumRetryCount 3
           Invoke-WebRequest 'https://raw.githubusercontent.com/scikit-image/scikit-image/v0.21.0/skimage/data/astronaut.png' -OutFile '.portrait-test.png' -MaximumRetryCount 3
           if ((git hash-object --no-filters .portrait-test.png) -ne '834cda0012478c5edc8d43bade96d315dedeaab4') { throw 'Incorrect portrait fixture' }
@@ -63,7 +64,7 @@ jobs:
       - name: Verify executable description
         shell: pwsh
         run: |
-          $exe = Get-Item 'release-advanced/Screenrecorder-Pro-Advanced-0.3.0-beta.6-Portable.exe'
+          $exe = Get-Item 'release-advanced/Screenrecorder-Pro-Advanced-0.3.0-beta.7-Portable.exe'
           if ($exe.Length -lt 1MB) { throw "Incomplete executable" }
           Write-Host "EXE $($exe.Name) $($exe.Length) SHA256 $((Get-FileHash $exe.FullName).Hash)"
           $actual = $exe.VersionInfo.FileDescription
@@ -72,6 +73,6 @@ jobs:
           Write-Host "FileDescription verified: $actual"
       - uses: actions/upload-artifact@v4
         with:
-          name: Screenrecorder-Pro-Advanced-0.3.0-beta.6
+          name: Screenrecorder-Pro-Advanced-0.3.0-beta.7
           path: release-advanced/*.exe
           retention-days: 14

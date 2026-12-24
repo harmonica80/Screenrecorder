@@ -609,7 +609,7 @@
                 <input id="virtualPhoto" type="file" accept="image/png,image/jpeg,image/webp" class="mt-1 w-full">
               </label>
               <div id="effectInfo" class="col-span-2 text-xs text-slate-600" role="status" hidden>
-                <span id="effectState"></span> 人像清晰模式使用內建模型，其他模式可能需要連網。特效會增加負載，若畫面不順，請選效能優先或原始背景。
+                <span id="effectState"></span> 人像清晰與效能優先使用內建模型。RVM 或備援模型可能需要連網。特效會增加負載，若畫面不順，請選效能優先或原始背景。
               </div>
               <label class="text-xs text-slate-600">去背品質
                 <select id="segmentationQualitySelect" class="mt-1 w-full bg-white border border-slate-200 rounded-lg p-2 text-slate-700">
@@ -1465,8 +1465,7 @@
     const matteMaskCtx = matteMaskCanvas.getContext('2d');
     const rawMaskCanvas = document.createElement('canvas');
     const rawMaskCtx = rawMaskCanvas.getContext('2d');
-    const segmentationFrameCanvas = document.createElement('canvas');
-    const segmentationFrameCtx = segmentationFrameCanvas.getContext('2d');
+
     const segmentationInputCanvas = document.createElement('canvas');
     const segmentationInputCtx = segmentationInputCanvas.getContext('2d');
 
@@ -1916,10 +1915,9 @@
       selfieSegmentation.onResults(results => {
         if (legacyRequestGeneration !== segmentationGeneration) return;
         segmentationMask = results.segmentationMask;
-        renderEffectPreview({segmentationMask:results.segmentationMask,image:segmentationFrameCanvas});
+        acceptMatte({segmentationMask:results.segmentationMask});
         webcamVideo.style.visibility = 'hidden';
         webcamEffectCanvas.style.display = 'block';
-        isSegmenting = false;
       });
     }
 
@@ -1959,11 +1957,7 @@
       const width = webcamVideo.videoWidth;
       const height = webcamVideo.videoHeight;
       if (!width || !height) return null;
-      if (segmentationFrameCanvas.width !== width || segmentationFrameCanvas.height !== height) {
-        segmentationFrameCanvas.width = width;
-        segmentationFrameCanvas.height = height;
-      }
-      segmentationFrameCtx.drawImage(webcamVideo, 0, 0, width, height);
+
       const scale = Math.min(1, maxLongSide / Math.max(width, height));
       const inputWidth = Math.max(1, Math.round(width * scale));
       const inputHeight = Math.max(1, Math.round(height * scale));
@@ -1971,8 +1965,8 @@
         segmentationInputCanvas.width = inputWidth;
         segmentationInputCanvas.height = inputHeight;
       }
-      segmentationInputCtx.drawImage(segmentationFrameCanvas, 0, 0, inputWidth, inputHeight);
-      return { frame: segmentationFrameCanvas, input: segmentationInputCanvas };
+      segmentationInputCtx.drawImage(webcamVideo, 0, 0, inputWidth, inputHeight);
+      return segmentationInputCanvas;
     }
 
     function resetMatteHistory() {
@@ -2068,27 +2062,44 @@
       return matteMaskCanvas;
     }
 
-    function renderEffectPreview(results) {
+    // Inference supplies alpha only. Never display the frame queued for inference.
+    let lastMatteAt=0, lastInference=0, lastPaint=0, lastVideoTime=-1, currentModel='';
+    function acceptMatte(results){
+      writeStabilizedMatte(results);
+      lastMatteAt=performance.now();
+      currentModel=results.rvmMatteCanvas?'RVM＋人像保護':results.fast||!results.confidenceMasks?'快速模型':'內建人像模型';
+      if(!effectReady) renderEffectPreview();
+    }
+    function renderEffectPreview() {
       const mode=backgroundEffectSelect.value;
       if(mode==='none'||(mode==='image'&&!backgroundPhoto)||!cameraStream) return;
-      const width=webcamVideo.videoWidth, height=webcamVideo.videoHeight;
-      if(!width||!height)return;
+      if(!lastMatteAt || performance.now()-lastMatteAt>450 || webcamVideo.readyState<2){
+        if(effectReady){
+          effectReady=false;
+          webcamEffectCtx.clearRect(0,0,webcamEffectCanvas.width,webcamEffectCanvas.height);
+          effectState.textContent='正在更新人像範圍…';
+        }
+        return;
+      }
+      const vw=webcamVideo.videoWidth,vh=webcamVideo.videoHeight;
+      if(!vw||!vh)return;
+      const limit=segmentationQualitySelect.value==='performance'?640:960;
+      const scale=Math.min(1,Math.max(limit,cameraTarget?.width||0,cameraTarget?.height||0)/Math.max(vw,vh));
+      const width=Math.round(vw*scale),height=Math.round(vh*scale);
       if(webcamEffectCanvas.width!==width||webcamEffectCanvas.height!==height){
         webcamEffectCanvas.width=width;webcamEffectCanvas.height=height;
       }
-      const source=results.image||webcamVideo;
-      const matte=writeStabilizedMatte(results);
+      const source=webcamVideo;
+      const matte=matteMaskCanvas;
       const foreground=source;
       try{
         if(gpuCompositor===undefined)gpuCompositor=window.createCameraCompositor();
         if(gpuCompositor)gpuCompositor(webcamEffectCtx,foreground,matte,mode==='image'?backgroundPhoto:source,
           mode==='remove'?0:mode==='blur'?1:2);
       }catch(err){console.warn('WebGL 無法使用，改用 2D 合成',err);gpuCompositor=null;}
-      if(!gpuCompositor)renderCamera2D(results,matte);
-      if(!effectReady){
-        const model=results.rvmMatteCanvas?'RVM＋人像保護':results.confidenceMasks?'內建人像模型':'快速模型';
-        effectState.textContent=model+' · '+(gpuCompositor?'WebGL 2 合成。':'2D 合成。');
-      }
+      if(!gpuCompositor)renderCamera2D({image:source},matte);
+      const label=currentModel+' · '+(gpuCompositor?'WebGL 2 合成。':'2D 合成。');
+      if(effectState.textContent!==label)effectState.textContent=label;
       effectReady=true;effectTime=performance.now();
       sendEffectFrame();
     }
@@ -2123,113 +2134,137 @@
       webcamEffectCtx.drawImage(personCanvas, 0, 0, width, height);
     }
 
+    let portraitWorker=null, cancelWorker=null, workerFailed=false;
+    let edgeTask=null, lastEdge=null;
+    function getPortrait(input,fast,generation){
+      return new Promise((resolve,reject)=>{
+        const worker=portraitWorker ||= new Worker('./assets/portrait-worker.js');
+        const finish=(error,result)=>{
+          clearTimeout(timeout);
+          worker.onmessage=worker.onerror=null;
+          cancelWorker=null;
+          if(error)reject(error);else resolve(result);
+        };
+        const timeout=setTimeout(()=>finish(Error('人像模型逾時')),12000);
+        cancelWorker=()=>finish(Error('已切換模式'));
+        worker.onerror=e=>finish(Error(e.message||'人像工作執行緒無法啟動'));
+        worker.onmessage=({data})=>{
+          if(data.error)return finish(Error(data.error));
+          const mask={width:data.width,height:data.height,getAsFloat32Array:()=>data.values};
+          finish(null,data.multi?[mask,{}]:[mask]);
+        };
+        createImageBitmap(input).then(frame=>{
+          if(generation!==segmentationGeneration || portraitWorker!==worker){frame.close();return;}
+          worker.postMessage({frame,fast},[frame]);
+        }).catch(error=>{if(worker===portraitWorker)finish(error);});
+      });
+    }
+
+    // RVM runs independently. A late edge estimate never stalls the base mask.
+    function requestEdges(input,generation,stamp){
+      if(edgeTask || rvmMattingFailed)return;
+      const snapshot=document.createElement('canvas');
+      snapshot.width=input.width;snapshot.height=input.height;
+      snapshot.getContext('2d').drawImage(input,0,0);
+      const engine=rvmMatting ||= new window.RVMMatting();
+      edgeTask=engine.infer(snapshot).then(result=>{
+        if(generation===segmentationGeneration)lastEdge={stamp,canvas:result.matteCanvas};
+      }).catch(error=>{
+        if(generation!==segmentationGeneration)return;
+        rvmMattingFailed=true;
+        const diagnostic=document.getElementById('rvmDiagnostic');
+        diagnostic.textContent='RVM 無法啟動，繼續使用內建人像模型。'+String(error).slice(0,180);
+        diagnostic.style.display='block';
+        engine.close();rvmMatting=null;
+      }).finally(()=>{
+        if(generation!==segmentationGeneration)engine.reset();
+        edgeTask=null;
+      });
+    }
     async function updateSegmentation() {
-      if (backgroundEffectSelect.value === 'none' || (backgroundEffectSelect.value==='image'&&!backgroundPhoto) || isSegmenting || webcamVideo.readyState < 2) return;
-      isSegmenting = true;
-      const generation = segmentationGeneration;
+      if(isSegmenting || webcamVideo.readyState<2 || !cameraStream)return;
+      const generation=segmentationGeneration;
+      const quality=segmentationQualitySelect.value;
+      const fast=quality==='performance'||qualitySegmentationFailed;
+      const input=captureSegmentationFrame(fast?320:512);
+      if(!input)return;
+      isSegmenting=true;
+      const stamp=performance.now();
       try {
-        if (segmentationQualitySelect.value === 'rvm' && !rvmMattingFailed) {
-          const snapshot = captureSegmentationFrame(640);
-          if (!snapshot) return;
+        if(!fast && quality==='rvm')requestEdges(input,generation,stamp);
+        const apply=masks=>{
+          if(generation!==segmentationGeneration || performance.now()-stamp>350)return;
+          const edge=quality==='rvm' && !fast && lastEdge && Math.abs(stamp-lastEdge.stamp)<100 ? lastEdge.canvas:null;
+          acceptMatte({confidenceMasks:masks,rvmMatteCanvas:edge,fast});
+        };
+        if(!workerFailed){
+          try{
+            const masks=await getPortrait(input,fast,generation);
+            apply(masks);
+            return;
+          }catch(error){
+            if(generation!==segmentationGeneration)return;
+            workerFailed=true;portraitWorker?.terminate();portraitWorker=null;
+            console.warn('改用主執行緒辨識',error);
+          }
+        }
+        if(!fast){
           try {
-            if (!rvmMatting) rvmMatting = new window.RVMMatting();
-            const result = await rvmMatting.infer(snapshot.input);
-            if (generation !== segmentationGeneration || backgroundEffectSelect.value === 'none') return;
             const segmenter=await initializeQualitySegmenter();
             if(generation!==segmentationGeneration)return;
             const timestamp=lastQualityTimestamp=Math.max(lastQualityTimestamp+1,performance.now());
-            const portrait=segmenter.segmentForVideo(snapshot.input,timestamp);
-            try {
-              renderEffectPreview({image:snapshot.frame, rvmMatteCanvas:result.matteCanvas, confidenceMasks:portrait.confidenceMasks});
-            } finally { portrait.close(); }
-            webcamVideo.style.visibility = 'hidden';
-            webcamEffectCanvas.style.display = 'block';
+            const result=segmenter.segmentForVideo(input,timestamp);
+            try{apply(result.confidenceMasks);}finally{result.close();}
             return;
-          } catch (error) {
-            if (generation !== segmentationGeneration) return;
-            rvmMattingFailed = true;
-            const diagnostic = document.getElementById('rvmDiagnostic');
-            if (diagnostic) {
-              const stage = rvmMatting?.stage || '未知步驟';
-              const detail = error?.message || String(error);
-              diagnostic.textContent = `RVM 啟動失敗（${stage}）：\n${detail}\n已改用 MediaPipe。請截圖此訊息以便排查。`;
-              diagnostic.style.display = 'block';
-            }
-            const rvmOption = segmentationQualitySelect.querySelector('option[value="rvm"]');
-            if (rvmOption) rvmOption.textContent = 'RVM 無法啟動，已改用 MediaPipe';
-            rvmMatting?.close();
-            rvmMatting = null;
-            console.warn('RVM 無法啟動，改用 MediaPipe 多類別模型：', error);
-          }
-        }
-        if ((segmentationQualitySelect.value === 'quality' || (segmentationQualitySelect.value === 'rvm' && rvmMattingFailed)) && !qualitySegmentationFailed) {
-          const snapshot = captureSegmentationFrame();
-          if (!snapshot) return;
-          try {
-            const segmenter = await initializeQualitySegmenter();
-            if (generation !== segmentationGeneration || backgroundEffectSelect.value === 'none') return;
-            const timestamp = lastQualityTimestamp = Math.max(lastQualityTimestamp + 1, performance.now());
-            const result = segmenter.segmentForVideo(snapshot.input, timestamp);
-            try {
-              renderEffectPreview({ image: snapshot.frame, confidenceMasks: result.confidenceMasks });
-            } finally {
-              result.close();
-            }
-            webcamVideo.style.visibility = 'hidden';
-            webcamEffectCanvas.style.display = 'block';
-            return;
-          } catch (error) {
-            if (generation !== segmentationGeneration) return;
-            qualitySegmentationFailed = true;
-            const qualityOption = segmentationQualitySelect.querySelector('option[value="quality"]');
-            if (qualityOption) qualityOption.textContent = '人像清晰（暫用快速模式）';
+          }catch(error){
+            if(generation!==segmentationGeneration)return;
+            qualitySegmentationFailed=true;
             const diagnostic=document.getElementById('rvmDiagnostic');
-            diagnostic.textContent='內建人像模型無法使用，請切換模式後重試。'+String(error?.message||error).slice(0,240);
+            diagnostic.textContent='內建模型無法使用，暫用快速模式。'+String(error).slice(0,180);
             diagnostic.style.display='block';
-            resetMatteHistory();
-            console.warn('高品質人像分割無法啟動，改用快速人像模型：', error);
           }
-          if (generation !== segmentationGeneration || backgroundEffectSelect.value === 'none') return;
-          legacyRequestGeneration = generation;
-          await initSelfieSegmentation();
-          if(generation!==segmentationGeneration)return;
-          await selfieSegmentation.send({ image: snapshot.input });
-          return;
         }
-
-        legacyRequestGeneration = generation;
         await initSelfieSegmentation();
-          if(generation!==segmentationGeneration)return;
-        const fast=captureSegmentationFrame();
-        if(fast)await selfieSegmentation.send({ image: fast.input });
-      } catch (error) {
-        console.warn('人像分割處理失敗', error);
-        if (generation === segmentationGeneration) {
-          effectReady=false;
-          effectState.textContent='無法處理背景，請檢查網路、切換去背品質或改用原始背景。';
-          webcamVideo.style.visibility = 'hidden';
+        if(generation!==segmentationGeneration)return;
+        legacyRequestGeneration=generation;
+        await selfieSegmentation.send({image:input});
+      }catch(error){
+        if(generation===segmentationGeneration){
+          console.warn('人像分割處理失敗',error);
+          effectState.textContent='無法更新背景，請切換去背品質。';
         }
-      } finally {
-        if (generation === segmentationGeneration) isSegmenting = false;
+      }finally{if(generation===segmentationGeneration)isSegmenting=false;}
+    }
+
+    function cameraTick(){
+      if(!cameraStream || webcamVideo.readyState<2)return;
+      const now=performance.now();
+      if(now-lastPaint<30 || webcamVideo.currentTime===lastVideoTime)return;
+      lastVideoTime=webcamVideo.currentTime;
+      lastPaint=now;
+      renderEffectPreview();
+      if(!isSegmenting && now-lastInference>=(workerFailed?75:30)){
+        lastInference=now;
+        updateSegmentation();
       }
     }
-
-    function startSegmentationLoop() {
+    function startSegmentationLoop(){
       stopSegmentationLoop();
-      if (!cameraStream || backgroundEffectSelect.value === 'none') return;
-      updateSegmentation();
-      // 品質模式用多類別人像遮罩；效能模式保留較輕量的自拍分割模型。
-      segmentationLoopId = setInterval(updateSegmentation, segmentationQualitySelect.value === 'performance' ? 125 : 50);
+      if(!cameraStream || backgroundEffectSelect.value==='none' ||
+         (backgroundEffectSelect.value==='image'&&!backgroundPhoto))return;
+      // Timers continue while the recording window is minimized.
+      segmentationLoopId=setInterval(cameraTick, 16);
+      cameraTick();
     }
-
-    function stopSegmentationLoop() {
-      if (segmentationLoopId) clearInterval(segmentationLoopId);
-      segmentationLoopId = null;
-      effectReady=false;
+    function stopSegmentationLoop(){
+      clearInterval(segmentationLoopId);
+      segmentationLoopId=null;
       segmentationGeneration++;
-      isSegmenting = false;
+      cancelWorker?.();portraitWorker?.terminate();portraitWorker=null;
+      workerFailed=false;isSegmenting=false;effectReady=false;
+      lastMatteAt=lastPaint=lastInference=0;lastVideoTime=-1;lastEdge=null;
       resetMatteHistory();
-      rvmMatting?.reset();
+      if(!edgeTask)rvmMatting?.reset();
     }
 
     function roundedRectPath(context, x, y, width, height, radius) {
