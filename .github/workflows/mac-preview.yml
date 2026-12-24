@@ -82,14 +82,14 @@ jobs:
           test -d "$app"
           ff="$app/Contents/Resources/ffmpeg/ffmpeg"
           core="$app/Contents/Resources/native/screenrecorder-native"
-          lipo "$core" -verify_arch "$ARCH"
+          lipo "$core" -verify_arch "${ARCH/x64/x86_64}"
           codesign --force --sign - "$core"
           codesign --force --sign - "$ff"
           codesign --deep --force --sign - "$app"
           codesign --verify --deep --strict "$app"
           if [ "$ARCH" = x64 ]; then "$ff" -version; fi
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
-          lipo "$app/Contents/MacOS/$exe" -verify_arch "$ARCH"
+          lipo "$app/Contents/MacOS/$exe" -verify_arch "${ARCH/x64/x86_64}"
           echo "MAC_APP_EXE=$PWD/$app/Contents/MacOS/$exe" >> "$GITHUB_ENV"
           echo "APP_PATH=$app" >> "$GITHUB_ENV"
       - name: Test packaged application and offline effects
