@@ -9,9 +9,15 @@ const path=require('node:path');
   assert.equal(fixture.status,0,fixture.stderr.toString());
   for(const [quality,cap] of [['small',2],['balanced',4],['high',8]]){
     const file=path.resolve('size-'+quality+'.mp4');
+    await fs.writeFile(file,'',{flag:'wx'});
     const live=createLiveRecording(ff,file,{format:'mp4',quality});
-    for(let i=0;i<fixture.stdout.length;i+=65536)await live.append(fixture.stdout.subarray(i,i+65536));
-    await live.finalize();
+    try {
+      for(let i=0;i<fixture.stdout.length;i+=65536)await live.append(fixture.stdout.subarray(i,i+65536));
+      await live.finalize();
+    } catch(error) {
+      await live.cancel();
+      throw error;
+    }
     const size=(await fs.stat(file)).size;
     console.log('Mac size check',quality,size,'bytes / 8s');
     assert.ok(size>10000 && size<(cap*1000000*10/8)+50000);
