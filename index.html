@@ -616,11 +616,11 @@
                 <input id="virtualPhoto" type="file" accept="image/png,image/jpeg,image/webp" class="mt-1 w-full">
               </label>
               <div id="effectInfo" class="col-span-2 text-xs text-slate-600" role="status" hidden>
-                <span id="effectState"></span> 人像清晰與效能優先使用內建模型。辨識持續過慢時會自動暫用快速模型。RVM 或備援模型可能需要連網。特效會增加負載，若畫面不順，請選效能優先或原始背景。
+                <span id="effectState"></span> 人像清晰優先使用 Windows DirectML，無法啟動時自動改用內建 CPU 模型。辨識持續過慢時會自動暫用快速模型。RVM 或備援模型可能需要連網。特效會增加負載，若畫面不順，請選效能優先或原始背景。
               </div>
               <label class="text-xs text-slate-600">去背品質
                 <select id="segmentationQualitySelect" class="mt-1 w-full bg-white border border-slate-200 rounded-lg p-2 text-slate-700">
-                  <option value="quality" selected>人像清晰（預設・內建模型）</option><option value="performance">效能優先（快速）</option><option value="rvm">RVM＋人像保護（實驗性）</option>
+                  <option value="quality" selected>人像清晰（自動 GPU）</option><option value="cpu">人像清晰（CPU）</option><option value="performance">效能優先（快速）</option><option value="rvm">RVM＋人像保護（實驗性）</option>
                 </select>
                 <span id="rvmDiagnostic" role="status" style="display:none; white-space:pre-wrap; overflow-wrap:anywhere; color:#b91c1c; margin-top:6px;"></span>
               </label>
@@ -1962,7 +1962,7 @@
       document.getElementById('rvmDiagnostic').style.display='none';
       qualitySegmentationFailed=false;
       rvmMattingFailed=false;
-      segmentationQualitySelect.querySelector('[value=quality]').textContent='人像清晰（預設・內建模型）';
+      segmentationQualitySelect.querySelector('[value=quality]').textContent='人像清晰（自動 GPU）';
       segmentationQualitySelect.querySelector('[value=rvm]').textContent='RVM＋人像保護（實驗性）';
       if (backgroundEffectSelect.value !== 'none') startSegmentationLoop();
     });
@@ -2167,7 +2167,7 @@
     function acceptMatte(results){
       writeStabilizedMatte(results);
       lastMatteAt=lastInference || performance.now();
-      currentModel=results.rvmMatteCanvas?'RVM＋人像保護':results.fast||!results.confidenceMasks?'快速模型':'內建人像模型';
+      currentModel=results.directML?'Windows DirectML · GPU':results.rvmMatteCanvas?'RVM＋人像保護':results.fast||!results.confidenceMasks?'快速模型':'內建人像模型 · CPU';
       renderEffectPreview();
     }
     function renderEffectPreview() {
@@ -2249,6 +2249,25 @@
       webcamEffectCtx.drawImage(personCanvas, 0, 0, width, height);
     }
 
+    const nativeInput=document.createElement('canvas');
+    nativeInput.width=nativeInput.height=256;
+    const nativeCtx=nativeInput.getContext('2d',{willReadFrequently:true});
+    let gpuUnavailable=false,gpuSlow=0,gpuWarm=false;
+    async function directPortrait(source){
+      nativeCtx.drawImage(source,0,0,256,256);
+      const guide=nativeCtx.getImageData(0,0,256,256).data;
+      const alpha=await desktopRecorder.inferPortrait(new Uint8Array(guide.buffer));
+      if(alpha?.length!==65536)throw Error('遮罩尺寸錯誤');
+      const values=new Float32Array(65536);
+      for(let i=0;i<values.length;i++)values[i]=alpha[i]/255;
+      return [{width:256,height:256,guide,directML:true,getAsFloat32Array:()=>values}];
+    }
+    function fallbackPortrait(){
+      gpuUnavailable=true;
+      desktopRecorder.stopPortrait?.();
+      resetMatteHistory();
+      effectState.textContent='正在切換至內建 CPU 模型…';
+    }
     let portraitWorker=null, cancelWorker=null, workerFailed=false;
     let edgeTask=null, lastEdge=null, slowFrames=0, adaptiveFast=false;
     function useFastModel(){
@@ -2312,6 +2331,23 @@
       isSegmenting=true;
       const stamp=lastInference;
       try {
+        if(!fast && quality==='quality' && isAdvanced && desktopRecorder.inferPortrait && !gpuUnavailable){
+          try{
+            const masks=await directPortrait(cameraSnapshot);
+            if(generation!==segmentationGeneration)return;
+            const elapsed=performance.now()-stamp;
+            if(gpuWarm)gpuSlow=elapsed>75?gpuSlow+1:0;
+            gpuWarm=true;
+            if(gpuSlow>=4){fallbackPortrait();return}
+            if(elapsed<=180)acceptMatte({confidenceMasks:masks,guide:masks[0].guide,directML:true});
+            return;
+          }catch(error){
+            if(generation!==segmentationGeneration)return;
+            fallbackPortrait();
+            console.warn('DirectML 暫時無法使用',error);
+            return;
+          }
+        }
         if(!fast && quality==='rvm')requestEdges(input,generation,stamp);
         const apply=masks=>{
           if(generation!==segmentationGeneration)return;
@@ -2396,6 +2432,8 @@
       clearTimeout(segmentationLoopId);
       segmentationLoopId=null;
       segmentationGeneration++;
+      if(isAdvanced)desktopRecorder.stopPortrait?.();
+      gpuUnavailable=false;gpuSlow=0;gpuWarm=false;
       cancelWorker?.();portraitWorker?.terminate();portraitWorker=null;
       workerFailed=false;isSegmenting=false;effectReady=false;
       lastMatteAt=lastInference=0;lastVideoTime=-1;lastEdge=null;slowFrames=0;adaptiveFast=false;

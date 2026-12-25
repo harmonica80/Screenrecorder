@@ -12,6 +12,18 @@ const assert=require('node:assert/strict');
     const page=await app.firstWindow();
     await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/index\.html/,{timeout:20000});
     await page.waitForLoadState('load');
+    const nativeDir=path.join(dir,'resources','native','portrait');
+    const testPixels=await app.evaluate(({nativeImage},file)=>{
+      const data=nativeImage.createFromPath(file).resize({width:256,height:256}).toBitmap();
+      for(let i=0;i<data.length;i+=4){const r=data[i];data[i]=data[i+2];data[i+2]=r}
+      return data.toString('base64');
+    },path.resolve('.portrait-test.png'));
+    const helper=require('node:child_process').spawnSync(path.join(nativeDir,'portrait.exe'),['--verify'],{
+      cwd:nativeDir,input:Buffer.from(testPixels,'base64'),timeout:20000,windowsHide:true});
+    assert.equal(helper.status,0,helper.stderr?.toString()||String(helper.error||helper.status));
+    assert.equal(helper.stdout.length,65536);
+    console.log('Native portrait face, clothing, wall',helper.stdout[55*256+112],helper.stdout[150*256+95],helper.stdout[20*256+220]);
+    assert.ok(helper.stdout[55*256+112]>165 && helper.stdout[150*256+95]>140 && helper.stdout[20*256+220]<100);
     const photoData='data:image/png;base64,'+fs.readFileSync('.portrait-test.png').toString('base64');
     page.on('console',msg=>console.log('Renderer:',msg.text().slice(0,300)));
     const info=await page.evaluate(async data=>{
@@ -22,6 +34,14 @@ const assert=require('node:assert/strict');
       const image=new Image();image.src=data;await image.decode();
       const canvas=document.createElement('canvas');canvas.width=canvas.height=512;
       const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);
+      check(segmentationQualitySelect.querySelector('[value=cpu]'),'manual CPU mode');
+      let gpuMask;
+      try {gpuMask=await directPortrait(canvas)}catch(e){console.log('DirectML unavailable on runner',String(e))}
+      finally{desktopRecorder.stopPortrait()}
+      if(gpuMask){
+        check(gpuMask[0].getAsFloat32Array()[55*256+112]>.65,'GPU portrait');
+        console.log('DirectML GPU inference passed');
+      }
       const original=ctx.getImageData(225,110,1,1).data;
       const segmenter=await initializeQualitySegmenter();
       const result=segmenter.segmentForVideo(canvas,1);

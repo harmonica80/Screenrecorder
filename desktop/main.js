@@ -119,7 +119,15 @@ async function closeActiveRecording({ remove = false } = {}) {
   }
 }
 
+const portrait=advancedEdition && process.platform==='win32' && require('./native-portrait').createPortrait(path.join(path.dirname(pathForRustBinary()),'portrait'));
 function registerRecordingHandlers() {
+  if(portrait){
+    ipcMain.handle('portrait:infer',(event,frame)=>{
+      if(event.sender!==mainWindow?.webContents)throw Error('人像來源無效');
+      return portrait.infer(frame);
+    });
+    ipcMain.on('portrait:stop',event=>{if(event.sender===mainWindow?.webContents)portrait.close()});
+  }
   ipcMain.on('app:edition', event => { event.returnValue = advancedEdition ? 'advanced' : 'lite'; });
   ipcMain.handle('media:import', async (_event, filePath) => {
     if (!advancedEdition || typeof filePath !== 'string' || !path.isAbsolute(filePath) || !/\.(webm|mp4|mkv|mov|m4v)$/i.test(filePath)) throw new Error('請選擇本機影片檔案。');
@@ -403,9 +411,9 @@ function createWindow() {
       openExternalLink(url);
     }
   });
-  mainWindow.webContents.on('render-process-gone', () => { recordingIndicator.dispose(); shortcuts.clear(); closeActiveRecording().catch(console.error); });
+  mainWindow.webContents.on('render-process-gone', () => { if(portrait)portrait.close(); recordingIndicator.dispose(); shortcuts.clear(); closeActiveRecording().catch(console.error); });
   mainWindow.loadURL(`${localAppOrigin}/index.html`);
-  mainWindow.on('closed', () => { recordingIndicator.dispose(); shortcuts.clear(); mainWindow = null; });
+  mainWindow.on('closed', () => { if(portrait)portrait.close(); recordingIndicator.dispose(); shortcuts.clear(); mainWindow = null; });
 }
 
 app.whenReady().then(async () => {
