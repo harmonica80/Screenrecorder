@@ -13,6 +13,7 @@ const assert=require('node:assert/strict');
     await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/index\.html/,{timeout:20000});
     await page.waitForLoadState('load');
     if(process.env.MAC_APP_EXE){
+      await require('./mac-mix.cjs')(page);
       // Reproduce the exact Electron failure through the real packaged IPC bridge.
       await app.evaluate(({desktopCapturer,systemPreferences})=>{
         const get=desktopCapturer.getSources, status=systemPreferences.getMediaAccessStatus;

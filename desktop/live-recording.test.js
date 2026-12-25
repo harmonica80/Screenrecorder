@@ -18,6 +18,7 @@ test('live MP4 and MKV preserve audio and duration; silent video and failed enco
       const fixture = spawnSync(binary,args,{windowsHide:true});
       assert.equal(fixture.status,0,fixture.stderr?.toString());
       const bytes = await fs.readFile(input);
+      if(audio && process.platform==='darwin' && process.env.MAC_APP_MIX_TEST==='1')await fs.writeFile('.mic-fixture.webm',bytes);
       for (const [format,codec] of [['mp4','auto'],['mkv','auto'],['mp4','h265'],['mkv','h265']]) {
         const reserved = await createUniqueRecording(dir,`測試.${format}`,format);
         await reserved.handle.close();
