@@ -1334,7 +1334,7 @@
           let previous=-1;
           const pump=()=>{
             if(cameraTarget!==target || !cameraStream)return;
-            if(!isPaused && !sendingFrame && webcamVideo.readyState>=2 && previous!==webcamVideo.currentTime){
+            if((isPreparing || !isPaused) && !sendingFrame && webcamVideo.readyState>=2 && previous!==webcamVideo.currentTime){
               previous=webcamVideo.currentTime;
               sendEffectFrame();
             }
