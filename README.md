@@ -1,105 +1,53 @@
 # 螢幕錄影工具 Pro（Screenrecorder）
 
-適合教學示範、簡報與課程錄製的本機螢幕錄影工具，提供 **網頁版、Windows 免安裝輕量版與進階版**三種版本。\n\n**授權：** 網站說明與介面文字採用 [創用 CC 姓名標示-非商業性-相同方式分享 4.0 國際（CC BY-NC-SA 4.0）](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hant)。程式原始碼改採 [GNU GPL 第 3 版（GPL-3.0-only）](LICENSE)。
+適合教學示範、簡報解說與課程錄製。臨時錄製可直接開啟線上版，長時間錄課或需要原生 MP4／MKV 錄影時可下載桌面進階版。
 
-## 攝影機去背\n\n預設使用 RVM 高品質去背（WebGPU）。初次使用需連線載入 ONNX Runtime Web 與 RVM 模型；若裝置不支援 WebGPU 或載入失敗，會自動改用 MediaPipe。\n\n## Screenrecorder 螢幕錄影工具線上版
+## 選擇版本
 
-**[立即開啟線上版](https://harmonica80.github.io/Screenrecorder/)**
+| 平台 | 開啟或下載 | 使用方式 |
+| --- | --- | --- |
+| 線上版 | [開啟螢幕錄影工具](https://harmonica80.github.io/Screenrecorder/) | 在瀏覽器選擇螢幕、視窗或分頁，錄完後下載影片 |
+| Windows 10／11 x64 | [進階版 0.3.0 · 免安裝 EXE](https://github.com/harmonica80/Screenrecorder/releases/download/advanced-v0.3.0/Screenrecorder-Pro-Advanced-0.3.0-Portable.exe) | 下載後執行 |
+| Mac · Apple 晶片（M 系列） | [進階版 0.3.0 · ARM64 DMG](https://github.com/harmonica80/Screenrecorder/releases/download/advanced-v0.3.0/Screenrecorder-Pro-Advanced-0.3.0-Mac-arm64.dmg) | macOS 14.2 以上，開啟 DMG 後將程式拖到「應用程式」 |
+| Mac · Intel | [進階版 0.3.0 · x64 DMG](https://github.com/harmonica80/Screenrecorder/releases/download/advanced-v0.3.0/Screenrecorder-Pro-Advanced-0.3.0-Mac-x64.dmg) | macOS 14.2 以上，安裝方式同上 |
 
-不需下載或安裝，直接使用瀏覽器進行螢幕錄影，適合教學示範、簡報解說與臨時錄製。
+[正式版發布說明](https://github.com/harmonica80/Screenrecorder/releases/tag/advanced-v0.3.0) · [SHA-256 校驗碼](https://github.com/harmonica80/Screenrecorder/releases/download/advanced-v0.3.0/SHA256SUMS.txt) · [歷史版本](https://github.com/harmonica80/Screenrecorder/releases)
 
-- 可選擇螢幕、應用程式視窗或瀏覽器分頁，實際選項依瀏覽器支援情況而定。
-- 支援麥克風、可用的系統／分頁音訊、攝影機子母畫面、浮水印與錄影倒數。
-- 錄影畫面與音訊在本機瀏覽器處理；完成後可預覽並下載影片。
-- 開啟連結後，設定錄影來源與音訊，按下開始錄影並授予擷取權限；停止後下載保存。
+Mac 使用者可從「蘋果選單 → 關於這台 Mac」查看晶片或處理器。Mac 版採本機簽署，尚未取得 Apple Developer ID 簽章與公證，macOS 可能阻擋開啟。Windows 免安裝檔未使用發行者憑證簽署。請從本專案下載，確認檔案來源後再使用。
 
-線上版的格式、音訊來源與儲存能力依瀏覽器而異，快捷鍵需網頁取得焦點。需要全域快捷鍵或桌面版持續寫入磁碟功能，可下載輕量版；需要原生 MP4／MKV／WebM 處理，可使用進階版。
+## 桌面進階版快速開始
 
-## 下載 Windows 進階測試版 v0.2.0-beta.8
+1. 選擇整個螢幕、應用程式視窗或自訂範圍。啟用麥克風後，可先選擇裝置並測試收音 5 秒。測試只顯示音量，不儲存音檔。
+2. 需要子母畫面時，先開啟攝影機，調整位置、大小、姓名牌及背景效果。浮水印可另行開啟。
+3. 選擇 MP4 或 MKV。一般教學可從 H.264、30 fps、長邊上限 1920 像素開始。需要看清小字時，可提高解析度或框選示範區域。
+4. 指定儲存資料夾或開始時選擇位置。按「開始擷取」並選取來源，使用自訂範圍時再拖曳框選。預覽區的容量卡可按 × 收合，按「顯示容量」重新展開。
+5. 停止錄影後等候封裝完成，再播放或剪輯。快速輸出可保留原始影像編碼，切點可能受關鍵影格限制。精準剪輯會重新編碼，也能匯出 WebM。
 
-[下載 Screenrecorder-Pro-Advanced-0.2.0-beta.8-Portable.exe](https://github.com/harmonica80/Screenrecorder/releases/download/advanced-v0.2.0-beta.8/Screenrecorder-Pro-Advanced-0.2.0-beta.8-Portable.exe)
+### 錄影設定與空間
 
-錄影前倒數新增 **1 秒與 2 秒**，可選 1、2、3、5、10 秒，預設仍為 **3 秒**；啟用記住設定時會保留上次選擇。
+- 桌面版使用 Rust 原生錄影核心，支援 H.264／H.265、系統聲音、麥克風、暫停續錄及可自訂快捷鍵。原生錄影期間不顯示即時螢幕回放。
+- 長邊上限可選 4096、2560、1920 或 1280 像素，依比例縮小。影像位元率、幀率與畫面變化都會影響檔案大小。
+- 容量卡預估會預留暫存音訊與影片封裝空間。即使收合仍會提醒低容量。磁碟不足時程式會嘗試提前停止並儲存，重要課程請先試錄並保留充足空間。
 
-提供 **Rust 原生錄影核心（實驗版）**，保留現有介面、快捷鍵、播放與剪輯。於「錄影進階設定 → 錄影核心」切換；預設仍使用原有相容模式。
+### 平台差異
 
-- 原生 Windows 畫面擷取：螢幕／應用程式視窗、固定 30 FPS、MP4／MKV、H.264／H.265。
-- 探測 NVENC／QSV／AMF 硬體編碼，無可用裝置時使用 CPU，也可手動選 CPU。畫面顯示實際使用的編碼器。
-- 支援開始時的 Windows 預設播放裝置音訊與預設麥克風；停止後合併音訊，影片不再重編。
-- 第一版原生模式不顯示即時預覽；內建攝影機、去背、浮水印、框選範圍、WebM 與指定麥克風仍使用相容模式。外部攝影機視窗可隨整個螢幕錄入。
-- 測試時請選 Rust、即時儲存、MP4／H.264，關閉內建攝影機與浮水印，先錄製 2–3 分鐘並檢查聲畫同步。
-- 音訊暫存約 0.69 GB／小時／48 kHz 雙聲道來源；停止封裝需要額外磁碟空間，成功後清除暫存。錄影中避免改變來源視窗大小或最小化。
-
-已通過 Windows 原生桌面擷取、暫停／繼續、MP4 封裝與完整解碼測試。系統音訊、麥克風、硬體編碼及長時間同步仍需實機驗證；目前仍有 GPU 到 CPU 的畫面讀回，不保證固定效能提升或能修復外部攝影機工具本身的掉格。
-
-[原生核心技術與建置說明](https://github.com/harmonica80/Screenrecorder/blob/advanced-preview/native-recorder/README.md) · [完整版本說明](https://github.com/harmonica80/Screenrecorder/releases/tag/advanced-v0.2.0-beta.8)
-
-原有相容模式與 FFmpeg 剪輯功能保留，支援 MP4／MKV／WebM、事後轉檔、裁切、分割與音量調整。H.265 支援 MP4／MKV；WebM 不支援 H.265，MKV 無損封裝保留原編碼。精準裁切與音量調整仍需重新編碼，MKV 無損封裝則可避免重新編碼。
-
-## 下載 Windows 輕量版 v0.1.8
-
-[下載 Screenrecorder-Pro-Lite-0.1.8-Portable.exe](https://github.com/harmonica80/Screenrecorder/releases/download/v0.1.8/Screenrecorder-Pro-Lite-0.1.8-Portable.exe)
-
-[所有版本與更新說明](https://github.com/harmonica80/Screenrecorder/releases)
-
-適用 Windows 10／11 x64。下載後直接執行，不需要安裝。更新前請先關閉舊版；這是尚未數位簽章的測試軟體。
-
-## 輕量版功能
-
-- **錄影來源**：整個螢幕、指定應用程式視窗、自訂拖曳框選範圍。框選時先挑選螢幕，再在預覽上拖曳。
-- **音訊與攝影機**：混合系統聲音及麥克風；攝影機子母畫面可調整大小、形狀、外框、位置與姓名牌。
-- **浮水印及倒數**：日期時間、文字或圖片浮水印，以及錄影前倒數。
-- **直接寫入硬碟**：錄影以 WebM 每秒分塊寫入所選資料夾，不需將完整影片留在瀏覽器記憶體。長度仍受磁碟空間及電腦效能限制。
-- **全域快捷鍵**：預設 F9 開始／暫停、F10 停止；可在進階設定修改，被其他程式占用時會提示。
-- **基本剪輯**：載入本機影片後可裁切、在播放頭分割與調整音量節點。以本機播放重新輸出 WebM，所需時間接近片段長度，並直接存檔。
-- **設定與狀態**：預設儲存資料夾、記住上次設定、重設預設值、工作列錄影閃爍紅點，以及檢查新版本。
-
-## 三種版本
-
-| 版本 | 適合用途 | 影片格式與處理 |
-|---|---|---|
-| 網頁版 | 使用瀏覽器快速錄影 | 依瀏覽器支援能力 |
-| 輕量版 | 免安裝、低負擔錄影 | WebM，剪輯以播放方式輸出 |
-| 進階版 | 多格式錄影與原生剪輯 | MP4／MKV／WebM，內建 FFmpeg |
-
-進階版原始碼與建置說明：[advanced-preview 分支](https://github.com/harmonica80/Screenrecorder/tree/advanced-preview)。
-
-## 網頁版與輕量版差異
-
-| 項目 | Windows 輕量版 | 原始網頁版 |
-|---|---|---|
-| 啟動方式 | Portable.exe | 透過本機伺服器／HTTPS 開啟 index.html |
-| 錄影存檔 | 分塊直接寫入磁碟 | 依瀏覽器儲存機制 |
-| 錄影格式 | WebM | 依瀏覽器實際支援能力 |
-| 全域快捷鍵 | 支援 | 僅網頁取得焦點時 |
-| 自訂錄影範圍 | 支援 | 依瀏覽器選擇來源 |
-| MP4／MKV 轉檔 | 不提供 | 不保證，取決於引擎與格式 |
-
-## 使用方式
-
-1. 選擇錄製模式，設定系統音訊、麥克風與攝影機。
-2. 在「錄影進階設定」選擇預設儲存資料夾，或每次開始時指定檔案位置。
-3. 按「開始擷取與錄製」或 F9，選擇螢幕／視窗；範圍模式再拖曳框選。
-4. F9 暫停／繼續，F10 停止。完成後可播放或開啟檔案所在資料夾。
-5. 如需剪輯，使用「載入本機影片剪輯」，調整時間與音量後輸出。
+- **Windows** 支援 GPU 框選擷取，並可自動偵測 NVIDIA、Intel、AMD 硬體編碼器，無法使用時改用 CPU。「人像清晰（自動 GPU）」會嘗試使用內建的 DirectML 模型處理去背、背景模糊與換背景。無法啟動或持續過慢時會切回內建 CPU 模型，也可手動選擇 CPU。
+- **Mac** 透過 ScreenCaptureKit 擷取畫面，使用 VideoToolbox 編碼。首次使用請至「系統設定 → 隱私權與安全性」允許螢幕與系統音訊錄製，以及需要的麥克風和相機權限。變更後請按 ⌘Q 結束程式再重開。
 
 ## 隱私與限制
 
-錄影畫面與音訊在本機處理，不由本軟體上傳至伺服器。版本檢查會連線 GitHub；部分選用功能（例如去背模型）可能需要下載外部資源。系統音訊、攝影機及受保護視窗擷取能力受作業系統、硬體與權限影響。
+錄影畫面與音訊在本機處理。檢查更新會連線 GitHub，選用 RVM 等特效可能需要下載模型。線上版的音訊來源、錄影格式與儲存能力依瀏覽器而異。請確認錄製授權，並在關閉網頁前保存影片。
 
-已完成程式測試及 Electron 測試影片裁切／音量輸出驗證；Windows 全域按鍵、多螢幕與縮放比例仍需實機測試。請自行確認錄製內容的授權。
+## 原始碼與建置
 
-## 開發與建置
+- [線上版](https://github.com/harmonica80/Screenrecorder/tree/main)
+- [Windows 進階版](https://github.com/harmonica80/Screenrecorder/tree/advanced-rust-phase1) · [Windows 建置與測試流程](https://github.com/harmonica80/Screenrecorder/blob/advanced-rust-phase1/.github/workflows/rust-preview.yml)
+- [Mac 進階版](https://github.com/harmonica80/Screenrecorder/tree/advanced-mac-preview) · [Mac 建置與測試流程](https://github.com/harmonica80/Screenrecorder/blob/advanced-mac-preview/.github/workflows/mac-preview.yml)
 
-```sh
-npm ci
-npm start
-npm run dist:win
-node --test desktop/*.test.js
-```
+目前維護線上版與桌面進階版。舊版輕量版已停止維護，歷史發行檔仍保留。
 
-詳見 [桌面版開發說明](desktop/README.md)。GitHub Actions 的 Publish Windows Lite 工作流程會建置並發布免安裝檔案。
+## 授權與致謝
 
-## 致謝
+網站說明與介面文字採用 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hant)，程式原始碼採用 [GPL-3.0-only](LICENSE)。FFmpeg、MediaPipe、ONNX Runtime、DirectML 與模型等第三方元件依各自授權使用。
 
 參考 [小黃老師嘿技術：2026 螢幕錄影工具 Pro](https://jamespolik.pixnet.net/blog/posts/875565960578027685)，由述文老師持續改版。
