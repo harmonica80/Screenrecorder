@@ -41,6 +41,7 @@ contextBridge.exposeInMainWorld('desktopRecorderBridge', {
   getRecordingFolder: () => ipcRenderer.invoke('settings:get-folder'),
   chooseRecordingFolder: () => ipcRenderer.invoke('settings:choose-folder'),
   clearRecordingFolder: () => ipcRenderer.invoke('settings:clear-folder'),
+  testNativeMic: name=>ipcRenderer.invoke('capture:test-mic',name),
   listNativeMics: () => ipcRenderer.invoke('capture:microphones'),
   listRustSources: kind => ipcRenderer.invoke('capture:rust-sources', kind),
   sendCameraFrame: bytes => ipcRenderer.invoke('recording:camera-frame', bytes),

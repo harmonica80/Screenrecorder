@@ -181,6 +181,32 @@ function registerRecordingHandlers() {
     await updateSettings({ recordingDirectory: '' });
     return '';
   });
+  let testingMic=false;
+  if(advancedEdition && process.platform==='win32')ipcMain.handle('capture:test-mic',async({sender},name)=>{
+    if(testingMic||activeRecording)throw Error('請先結束錄影或麥克風測試。');
+    testingMic=true;
+    try{
+      await new Promise((resolve,reject)=>{
+        const child=require('node:child_process').spawn(pathForRustBinary(),['--mic-test'],{windowsHide:true,stdio:['pipe','pipe','ignore']});
+        let problem;
+        const timeout=setTimeout(()=>{problem='麥克風無回應。';child.kill()},15000);
+        child.once('error',err=>{clearTimeout(timeout);reject(err)});
+        child.stdin.on('error',()=>{});
+        require('node:readline').createInterface({input:child.stdout}).on('line',line=>{
+          let event;
+          try{event=JSON.parse(line)}catch{return}
+          if(event.event==='error')problem=event.message;
+          if(event.event==='micLevel'&&!sender.isDestroyed())sender.send('recording:rust-event',event);
+        });
+        child.once('close',code=>{
+          clearTimeout(timeout);
+          if(code!==0||problem)reject(Error(problem||'請檢查 Windows 麥克風權限及裝置。'));
+          else resolve();
+        });
+        child.stdin.end(JSON.stringify(String(name||'').slice(0,512))+'\n');
+      });
+    }finally{testingMic=false}
+  });
   if(advancedEdition && process.platform==='win32')ipcMain.handle('capture:microphones',async()=>{
     const exec=require('node:util').promisify(require('node:child_process').execFile);
     const {stdout}=await exec(pathForRustBinary(),['--microphones'],{timeout:10000,windowsHide:true});
@@ -250,6 +276,7 @@ function registerRecordingHandlers() {
   });
 
   ipcMain.handle('recording:prepare', async (_event, request) => {
+    if(testingMic)throw Error('麥克風測試尚未完成。');
     if(advancedEdition && request?.engine!=='rust')throw Error('Windows 進階版只支援 Rust 原生錄影。');
     if (nativeMedia?.busy) throw new Error('影片處理中，請完成後再錄影。');
     if (activeRecording) throw new Error('上一段影片仍在儲存，請稍候。');
@@ -268,7 +295,9 @@ function registerRecordingHandlers() {
     }
     const name = safeSuggestedName(options.suggestedName, format);
     let created;
+    const confirmFolder=folder=>require('./windows-storage').confirmSpace(folder,rustOptions,opts=>dialog.showMessageBox(mainWindow,opts));
     if (saveSettings.recordingDirectory) {
+      if(rustOptions&&!await confirmFolder(saveSettings.recordingDirectory))return {canceled:true};
       try { created = await createUniqueRecording(saveSettings.recordingDirectory, name, format); }
       catch (error) { throw new Error('預設儲存資料夾無法寫入，請重新選擇資料夾：' + error.message); }
     } else {
@@ -279,6 +308,7 @@ function registerRecordingHandlers() {
       });
       if (result.canceled || !result.filePath) return {canceled:true};
       const filePath = result.filePath.toLowerCase().endsWith(`.${format}`) ? result.filePath : `${result.filePath}.${format}`;
+      if(rustOptions&&!await confirmFolder(path.dirname(filePath)))return {canceled:true};
       created = {filePath,handle:await fs.open(filePath,'w')};
     }
     activeRecording = {...created,bytesWritten:0,format,rustOptions};

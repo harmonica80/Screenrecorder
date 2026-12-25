@@ -42,6 +42,7 @@ const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
     if(!decoded.stderr.includes('480x320'))throw Error('Unexpected crop dimensions');
     const {stdout} = await exec(ffmpeg,['-v','error','-i',file,'-frames:v','1','-vf','crop=8:8:4:4,scale=1:1','-pix_fmt','rgb24','-f','rawvideo','pipe:1'],{encoding:'buffer',windowsHide:true});
     if (stdout.length!==3 || stdout[0]<180 || stdout[1]>60 || stdout[2]>60) throw new Error('Red layer missing in decoded MP4');
+    if (!events.some(e=>e.event==='storage' && Number(e.freeGB)>0 && !e.critical))throw Error('Storage monitor did not report free space');
     if (events.some(e=>e.event==='warning'||e.event==='error')) throw new Error('Capture reported a warning/error');
     console.log('Native WGC capture, pause/resume, MP4 mux and full video decode passed.');
   } finally { await recording.cancel(); }

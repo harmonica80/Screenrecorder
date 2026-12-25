@@ -14,6 +14,10 @@ async function run() {
   check(id('nativeMaxEdge').options.length===4 && id('nativeMaxEdge').value==='4096','resolution options');
   check(id('nativeMic').options[1]?.value==='USB test','native inputs');
   choose(id('nativeMic'),'USB test');
+  check(id('nativeEstimate').textContent.includes('GB／小時'),'storage summary');
+  if(!micToggle.checked)micToggle.click();
+  await id('testNativeMic').onclick();
+  check(window.testPeak>0 && id('nativeMicLevel').value===0 && !id('testNativeMic').disabled,'mic test and reset');
   check(window.recordingPreferences.storage.getItem('windowsNativeMic')==='USB test','remember microphone');
   choose(advancedFormat,'webm');
   check(advancedFormat.value==='mp4'&&!visible(advancedAutoConvert)&&!visible(advancedRecordingMode)&&!visible(encodingPresetSelect),'Rust only');
@@ -136,7 +140,12 @@ app.whenReady().then(async()=>{
   const bridge=`<script>
     window.expected=${JSON.stringify(id)}; window.loads=0;
     window.desktopRecorderBridge={isDesktop:true,edition:'advanced',version:'test',initialPreferences:{},
-      listNativeMics:async()=>['USB test'],onRustEvent(){},onNativeProgress(){},onShortcut(){},getRecordingFolder:async()=>'',configureShortcuts:async()=>({}),
+      listNativeMics:async()=>['USB test'],onRustEvent(fn){window.nativeEvent=fn},
+      testNativeMic:async name=>{
+        if(name!=='USB test')throw Error('wrong device');
+        window.nativeEvent({event:'micLevel',test:true,peak:0.5});
+        window.testPeak=document.getElementById('nativeMicLevel').value;
+      },onNativeProgress(){},onShortcut(){},getRecordingFolder:async()=>'',configureShortcuts:async()=>({}),
       setRecordingIndicator:async()=>{},savePreferences:async()=>{},listRustSources:async()=>{window.loads++;return [{id:window.expected,name:'Test monitor',width:${p.width},height:${p.height},thumbnail:${JSON.stringify(thumbnail)}}]},
       selectCaptureSource:async s=>{window.picked=s.id}};
   </script>`;

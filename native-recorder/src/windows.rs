@@ -221,43 +221,27 @@ struct AudioCapture {
 #[path = "audio_timing.rs"]
 mod audio_timing;
 use audio_timing::{Chunk, aligned};
-fn audio(
-    device: cpal::Device,
-    loopback: bool,
-    path: PathBuf,
-    clock: Clock,
-    failure: Failure,
-) -> Result<AudioCapture> {
-    let supported = if loopback {
-        device.default_output_config()?
-    } else {
-        device.default_input_config()?
-    };
-    let config = supported.config();
-    let (rate, channels) = (config.sample_rate.0, config.channels);
-    let (tx, rx) = mpsc::sync_channel::<Chunk>(128);
-    let err_failure = failure.clone();
+use std::sync::atomic::{AtomicU32,Ordering};
+type Meter = Arc<AtomicU32>;
+fn sample_peak(samples:&[i16])->u32 {
+    samples.iter().map(|v|v.unsigned_abs() as u32).max().unwrap_or(0)
+}
+fn level(meter:&Meter,test:bool) {
+    let peak=meter.swap(0,Ordering::Relaxed);
+    emit(json!({"event":"micLevel","test":test,"peak":peak as f64/32768.0}));
+}
+fn microphone(name:&str)->Result<cpal::Device>{
+    let host=cpal::default_host();
+    if name.is_empty(){return host.default_input_device().ok_or_else(||"找不到麥克風".into())}
+    let mut matches=host.input_devices()?.filter(|d|d.name().ok().as_deref()==Some(name));
+    let input=matches.next().ok_or("指定的麥克風不存在，請重新選擇或使用預設麥克風。")?;
+    if matches.next().is_some(){return Err("有同名麥克風，請在 Windows 指定預設輸入裝置後選擇系統預設。".into())}
+    Ok(input)
+}
+fn input_stream(device:cpal::Device,supported:cpal::SupportedStreamConfig,
+    push:impl Fn(Vec<i16>,&cpal::InputCallbackInfo)+Send+'static,err_failure:Failure)->Result<cpal::Stream>{
+    let config=supported.config();
     let on_error = move |err| fail(&err_failure, format!("音訊擷取失敗：{err}"));
-    let writer_clock = clock.clone();
-    let push = move |samples: Vec<i16>, info: &cpal::InputCallbackInfo| {
-        let now = Instant::now();
-        let clock = clock.lock().unwrap();
-        if clock.stopped || clock.paused() {
-            return;
-        }
-        if let Some(elapsed) = clock.elapsed(now) {
-            // CPAL's capture timestamp refers to the first sample in the buffer.
-            let timestamp = info.timestamp();
-            let latency = timestamp
-                .callback
-                .duration_since(&timestamp.capture)
-                .unwrap_or_default();
-            let start = (elapsed.saturating_sub(latency).as_secs_f64() * rate as f64).round() as u64;
-            if tx.try_send(Chunk { start, samples }).is_err() {
-                fail(&failure, "音訊磁碟寫入跟不上，已停止錄影以避免漏音。");
-            }
-        }
-    };
     let stream = match supported.sample_format() {
         cpal::SampleFormat::F32 => device.build_input_stream(
             &config,
@@ -291,6 +275,66 @@ fn audio(
         )?,
         format => return Err(format!("音訊格式 {format:?} 尚未支援，請變更 Windows 音訊裝置格式。").into()),
     };
+    Ok(stream)
+}
+fn test_mic(name:&str)->Result<()> {
+    let device=microphone(name)?;
+    let supported=device.default_input_config()?;
+    let failure:Failure=Arc::new(Mutex::new(None));
+    let peak=Meter::default();
+    let meter=peak.clone();
+    let stream=input_stream(device,supported,move |data,_| {
+        meter.fetch_max(sample_peak(&data),Ordering::Relaxed);
+    },failure.clone())?;
+    stream.play()?;
+    let start=Instant::now();
+    while start.elapsed()<Duration::from_secs(5) {
+        thread::sleep(Duration::from_millis(100));
+        if let Some(message)=failure.lock().unwrap().clone(){return Err(message.into())}
+        level(&peak,true);
+    }
+    Ok(())
+}
+fn audio(
+    device: cpal::Device,
+    loopback: bool,
+    path: PathBuf,
+    clock: Clock,
+    failure: Failure,
+    meter:Option<Meter>,
+) -> Result<AudioCapture> {
+    let supported = if loopback {
+        device.default_output_config()?
+    } else {
+        device.default_input_config()?
+    };
+    let config = supported.config();
+    let (rate, channels) = (config.sample_rate.0, config.channels);
+    let (tx, rx) = mpsc::sync_channel::<Chunk>(128);
+
+    let stream_failure=failure.clone();
+    let writer_clock = clock.clone();
+    let push = move |samples: Vec<i16>, info: &cpal::InputCallbackInfo| {
+        if let Some(m)=&meter {m.fetch_max(sample_peak(&samples),Ordering::Relaxed);}
+        let now = Instant::now();
+        let clock = clock.lock().unwrap();
+        if clock.stopped || clock.paused() {
+            return;
+        }
+        if let Some(elapsed) = clock.elapsed(now) {
+            // CPAL's capture timestamp refers to the first sample in the buffer.
+            let timestamp = info.timestamp();
+            let latency = timestamp
+                .callback
+                .duration_since(&timestamp.capture)
+                .unwrap_or_default();
+            let start = (elapsed.saturating_sub(latency).as_secs_f64() * rate as f64).round() as u64;
+            if tx.try_send(Chunk { start, samples }).is_err() {
+                fail(&failure, "音訊磁碟寫入跟不上，已停止錄影以避免漏音。");
+            }
+        }
+    };
+    let stream = input_stream(device,supported,push,stream_failure)?;
     fs::write(
         path.with_extension("json"),
         serde_json::to_vec_pretty(&json!({"rate":rate,"channels":channels,"format":"s16le"}))?,
@@ -492,6 +536,7 @@ fn record(mut config: Config) -> Result<()> {
         failure: failure.clone(),
     };
     let host = cpal::default_host();
+    let meter=Meter::default();
     let mut audio_streams = Vec::new();
     if config.system_audio {
         audio_streams.push(audio(
@@ -500,23 +545,18 @@ fn record(mut config: Config) -> Result<()> {
             work.join("system.pcm"),
             clock.clone(),
             failure.clone(),
+            None,
         )?);
     }
     if config.microphone {
-        let device = if config.microphone_name.is_empty() {
-            host.default_input_device().ok_or("找不到麥克風")?
-        } else {
-            let mut matches=host.input_devices()?.filter(|d|d.name().ok().as_deref()==Some(&config.microphone_name));
-            let input=matches.next().ok_or("指定的麥克風不存在，請重新選擇或使用預設麥克風。")?;
-            if matches.next().is_some(){return Err("有同名麥克風，請在 Windows 指定預設輸入裝置後選擇系統預設。".into())}
-            input
-        };
+        let device = microphone(&config.microphone_name)?;
         audio_streams.push(audio(
             device,
             false,
             work.join("microphone.pcm"),
             clock.clone(),
             failure.clone(),
+            Some(meter.clone()),
         )?);
     }
     let (kind, id) = config.source.split_once(':').ok_or("錄影來源無效")?;
@@ -756,9 +796,14 @@ fn record(mut config: Config) -> Result<()> {
     });
     // Commands remain responsive even if the encoder is busy. EOF stops and saves.
     let command_clock = clock.clone();
+    let mut last_level=Instant::now();
     loop {
         if failure.lock().unwrap().is_some() || capture.is_finished() {
             break;
+        }
+        if config.microphone && last_level.elapsed()>=Duration::from_millis(95) {
+            level(&meter,false);
+            last_level=Instant::now();
         }
         match received.recv_timeout(Duration::from_millis(100)) {
             Ok(line) => {
@@ -884,6 +929,11 @@ fn record(mut config: Config) -> Result<()> {
 }
 pub fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
+    if args.get(1).map(String::as_str)==Some("--mic-test") {
+        let mut line=String::new();
+        io::stdin().read_line(&mut line)?;
+        return test_mic(&serde_json::from_str::<String>(&line)?);
+    }
     if args.get(1).map(String::as_str)==Some("--microphones") {
         let devices:Vec<_>=cpal::default_host().input_devices()?.filter_map(|d|d.name().ok()).collect();
         emit(json!({"devices":devices}));
@@ -909,6 +959,12 @@ pub fn run() -> Result<()> {
 #[cfg(test)]
 mod geometry_tests {
     use super::*;
+    #[test]
+    fn peak_handles_both_polarities_and_silence(){
+        assert_eq!(sample_peak(&[0,0]),0);
+        assert_eq!(sample_peak(&[31,-1200,100]),1200);
+        assert_eq!(sample_peak(&[i16::MIN,i16::MAX]),32768);
+    }
     #[test]
     fn fit_preserves_aspect_and_never_enlarges(){
         assert_eq!(dimensions(3840,2160,1920),(1920,1080));

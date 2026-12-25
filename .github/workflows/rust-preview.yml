@@ -64,7 +64,7 @@ jobs:
       - name: Verify executable description
         shell: pwsh
         run: |
-          $exe = Get-Item 'release-advanced/Screenrecorder-Pro-Advanced-0.3.0-beta.11-Portable.exe'
+          $exe = Get-Item 'release-advanced/Screenrecorder-Pro-Advanced-0.3.0-beta.12-Portable.exe'
           if ($exe.Length -lt 1MB) { throw "Incomplete executable" }
           Write-Host "EXE $($exe.Name) $($exe.Length) SHA256 $((Get-FileHash $exe.FullName).Hash)"
           $actual = $exe.VersionInfo.FileDescription
@@ -73,6 +73,6 @@ jobs:
           Write-Host "FileDescription verified: $actual"
       - uses: actions/upload-artifact@v4
         with:
-          name: Screenrecorder-Pro-Advanced-0.3.0-beta.11
+          name: Screenrecorder-Pro-Advanced-0.3.0-beta.12
           path: release-advanced/*.exe
           retention-days: 14

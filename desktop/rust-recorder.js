@@ -87,11 +87,21 @@ function createRustRecording(binary, ffmpeg, filePath, options, onEvent = () => 
     if (process.platform === 'win32' && child.pid) execFile('taskkill', ['/pid',String(child.pid),'/t','/f'], {windowsHide:true}, () => {});
     else child.kill();
   };
+  let disk,seconds=0,diskTimer;
+  function requestStop(){
+    clearInterval(diskTimer);
+    disk?.close();
+    if(!ended&&!stopping){
+      stopping=true;lastEvent=Date.now();
+      child.stdin.end('{"command":"stop"}\n');
+    }
+  }
   const done = new Promise(resolve => {
     child.once('error', err => { error = err; readyReject(err); });
     child.once('close', code => {
       ended = true;
       clearInterval(watchdog);
+      clearInterval(diskTimer);disk?.close();
       if (!finished || code !== 0) error ||= new Error(`原生錄影未正常完成（${code}）：${stderr.slice(-1500)}${recovery()}`);
       if (error) readyReject(error);
       if (pauseWaiter) { clearTimeout(pauseWaiter.timer); pauseWaiter.reject(error || new Error('錄影已停止')); pauseWaiter = null; }
@@ -106,7 +116,12 @@ function createRustRecording(binary, ffmpeg, filePath, options, onEvent = () => 
   reader.on('line', line => {
     let event;
     try { event = JSON.parse(line); } catch { return; }
-    lastEvent = Date.now();
+    if(event.event!=='micLevel')lastEvent=Date.now();
+    if(event.event==='progress')seconds=event.seconds;
+    if(event.event==='ready' && child.pid && !disk && !stopping){
+      disk=require('./windows-storage').monitor(config,filePath,child.pid,onEvent,requestStop);
+      diskTimer=setInterval(()=>disk.check(seconds),3000);
+    }
     if (event.event === 'cameraSize' && config.processedCamera) {
       const size = event.width * event.height * 4;
       if (Number.isSafeInteger(size) && size > 0 && size <= 8388608) frameBytes = size;
@@ -114,7 +129,7 @@ function createRustRecording(binary, ffmpeg, filePath, options, onEvent = () => 
     if (event.event === 'ready') readyResolve(event);
     if (event.event === 'error') { error = new Error(event.message + recovery()); readyReject(error); }
     if (event.event === 'finished') finished = event;
-    if (event.event === 'finalizing') stopping = true;
+    if (event.event === 'finalizing') {stopping=true;clearInterval(diskTimer);disk?.close()}
     if (pauseWaiter && event.event === pauseWaiter.expected) {
       clearTimeout(pauseWaiter.timer); pauseWaiter.resolve(); pauseWaiter = null;
     }
@@ -155,10 +170,7 @@ function createRustRecording(binary, ffmpeg, filePath, options, onEvent = () => 
       paused = value; lastEvent = Date.now();
     },
     async finalize() {
-      if (!ended && !stopping) {
-        stopping = true; lastEvent = Date.now();
-        child.stdin.end('{"command":"stop"}\n');
-      }
+      requestStop();
       await done;
       if (error) throw error;
       const stat = await fs.stat(filePath);
