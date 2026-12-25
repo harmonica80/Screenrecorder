@@ -163,7 +163,7 @@ function registerRecordingHandlers() {
   });
   ipcMain.handle('recording:configure-shortcuts', (_event, bindings) => shortcuts.configure(bindings));
   ipcMain.on('app:version', event => { event.returnValue = app.getVersion(); });
-  ipcMain.handle('app:check-updates', () => checkForUpdates(app.getVersion(),advancedEdition ? 'advanced' : 'lite'));
+  ipcMain.handle('app:check-updates', () => checkForUpdates(app.getVersion(),macAdvanced ? 'mac-'+process.arch : advancedEdition ? 'advanced' : 'lite'));
   ipcMain.handle('app:open-releases', () => shell.openExternal(releasesUrl));
   ipcMain.on('settings:initial-preferences', event => { event.returnValue = saveSettings.preferences || {}; });
   ipcMain.handle('settings:save-preferences', async (_event, preferences) => {
@@ -273,7 +273,23 @@ function registerRecordingHandlers() {
     return Boolean(selectedCapture.id);
   });
 
+  let testingMic=false;
+  if(macAdvanced){
+    const {query}=require('./mac-preflight');
+    ipcMain.handle('mac:microphones',async()=> (await query(pathForRustBinary(),'--mics')).devices);
+    ipcMain.handle('mac:mic-test',async({sender},id)=>{
+      if(testingMic || activeRecording)throw Error('請先結束測試或錄影。');
+      testingMic=true;
+      try{
+        if(!await require('electron').systemPreferences.askForMediaAccess('microphone'))throw Error('請在系統設定允許麥克風後重開程式。');
+        await query(pathForRustBinary(),'--mic-test',{microphoneName:String(id||'').slice(0,512)},event=>{
+          if(!sender.isDestroyed())sender.send('recording:rust-event',event);
+        });
+      }finally{testingMic=false}
+    });
+  }
   ipcMain.handle('recording:prepare', async (_event, request) => {
+    if(testingMic)throw Error('請等候麥克風測試完成。');
     if(macAdvanced && request?.engine!=='rust')throw Error('Mac 進階版只支援 Rust 原生錄影。');
     if (nativeMedia?.busy) throw new Error('影片處理中，請完成後再錄影。');
     if (activeRecording) throw new Error('上一段影片仍在儲存，請稍候。');
@@ -297,7 +313,9 @@ function registerRecordingHandlers() {
     }
     const name = safeSuggestedName(options.suggestedName, format);
     let created;
+    const confirmFolder=folder=>require('./mac-preflight').confirmPlan(pathForRustBinary(),rustOptions,folder,opts=>dialog.showMessageBox(mainWindow,opts));
     if (saveSettings.recordingDirectory) {
+      if(macAdvanced && !await confirmFolder(saveSettings.recordingDirectory))return {canceled:true};
       try { created = await createUniqueRecording(saveSettings.recordingDirectory, name, format); }
       catch (error) { throw new Error('預設儲存資料夾無法寫入，請重新選擇資料夾：' + error.message); }
     } else {
@@ -308,6 +326,7 @@ function registerRecordingHandlers() {
       });
       if (result.canceled || !result.filePath) return {canceled:true};
       const filePath = result.filePath.toLowerCase().endsWith(`.${format}`) ? result.filePath : `${result.filePath}.${format}`;
+      if(macAdvanced && !await confirmFolder(path.dirname(filePath)))return {canceled:true};
       created = {filePath,handle:await fs.open(filePath,'w')};
     }
     activeRecording = {...created,bytesWritten:0,format,rustOptions};

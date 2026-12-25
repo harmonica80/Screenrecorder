@@ -337,9 +337,10 @@
           <div id="macNativeSettings" hidden style="margin:8px 0">
             <strong>Rust 原生錄影</strong>
             <label style="display:block;margin:6px 0">錄影解析度 <select id="macResolution">
-              <option value="4096">Retina 原始像素（長邊最多 4096）</option>
-              <option value="2560">長邊最多 2560 像素</option>
-              <option value="1920">長邊最多 1920 像素（省電）</option>
+              <option value="4096">Retina 原始畫質（長邊上限 4096）</option>
+              <option value="2560">高畫質（長邊上限 2560）</option>
+              <option value="1920">標準畫質（長邊上限 1920）</option>
+              <option value="1280">省電（長邊上限 1280）</option>
             </select></label>
             <label>編碼加速 <select id="macHardware"><option value="auto">自動（優先硬體）</option><option value="required">只用硬體編碼</option></select></label>
           </div>
@@ -1061,6 +1062,59 @@
     let rustRecording = false;
     let rustPauseBusy = false;
     let rustSettingsState = null;
+    let macMicBusy=false,macMic,macLevel,macSyncMic;
+    if(isMacAdvanced){
+      const panel=document.createElement('div');
+      panel.style.cssText='max-width:245px;font-size:12px;line-height:1.5;margin-top:6px';
+      panel.addEventListener('click',e=>e.stopPropagation());
+      panel.innerHTML='<select id="macMicDevice" aria-label="Mac 麥克風" style="width:100%;padding:6px;border:1px solid #cbd5e1;border-radius:8px"><option value="">系統預設麥克風</option></select>'+
+        '<div style="display:flex;gap:8px;margin:6px 0"><button id="micRefresh" type="button" style="color:#334155">重新整理</button><button id="micTest" type="button" style="color:#1d4ed8;background:#eff6ff;padding:4px 8px;border-radius:6px">測試收音 5 秒</button></div>'+
+        '<meter min="0" max="60" high="57" optimum="42" aria-label="麥克風音量" style="width:100%;height:14px"></meter><div role="status"></div>';
+      micDeviceSelect.after(panel);
+      macMic=panel.querySelector('select');
+      const refresh=panel.querySelector('#micRefresh'),test=panel.querySelector('#micTest'),meter=panel.querySelector('meter'),info=panel.querySelector('[role=status]');
+      const prefs=window.recordingPreferences.storage,key='macMicUID';
+      let peak=0,timer,loading=false;
+      macSyncMic=()=>{
+        const disabled=!!rustSettingsState||macMicBusy||!micToggle.checked;
+        refresh.disabled=test.disabled=macMic.disabled=disabled||loading;
+        if(!rustSettingsState){clearTimeout(timer);meter.value=0}
+      };
+      macLevel=event=>{
+        if(event.test?!macMicBusy:!rustSettingsState)return;
+        peak=Math.max(peak,event.peak);
+        meter.value=60+20*Math.log10(Math.max(0.001,event.peak));
+        clearTimeout(timer);
+        timer=setTimeout(()=>meter.value=0,500);
+      };
+      macMic.onchange=()=>{prefs.setItem(key,macMic.value);info.textContent=''};
+      refresh.onclick=async()=>{
+        loading=true;macSyncMic();
+        try{
+          const devices=await desktopRecorder.macMicrophones();
+          const id=prefs.getItem(key)||'';
+          macMic.replaceChildren(new Option('系統預設麥克風',''),...devices.map(d=>new Option(d.name,d.id)));
+          const missing=id&&!devices.some(d=>d.id===id);
+          if(missing)macMic.add(new Option('上次使用的裝置已離線',id));
+          macMic.value=id;
+          info.textContent=missing?'請重新選擇麥克風。':'';
+        }catch(e){info.textContent=e.message}
+        finally{loading=false;macSyncMic()}
+      };
+      test.onclick=async()=>{
+        if(macMicBusy||isPreparing||isRecording||rustSettingsState)return;
+        macMicBusy=true;peak=0;macSyncMic();
+        micToggle.disabled=true;
+        info.textContent='請說話，測試不會儲存音檔。';
+        try{
+          await desktopRecorder.testMacMic(macMic.value);
+          info.textContent=peak<0.001?'未偵測到明顯聲音，請檢查裝置及靜音設定。':peak<0.03?'收音偏小，請靠近麥克風。':peak>=0.99?'音量接近上限，請降低輸入音量。':'已收到聲音，峰值 '+Math.round(20*Math.log10(peak))+' dBFS。';
+        }catch(e){info.textContent=e.message}
+        finally{micToggle.disabled=false;macMicBusy=false;macSyncMic()}
+      };
+      micToggle.addEventListener('change',macSyncMic);
+      refresh.onclick();
+    }
     function lockRustSettings(lock) {
       if (lock && !rustSettingsState) {
         rustSettingsState = [...document.querySelectorAll('main > section input, main > section select, .camera-position-btn, #cameraVisibilityBtn')].map(el => [el,el.disabled]);
@@ -1069,6 +1123,7 @@
         for (const [el,disabled] of rustSettingsState) el.disabled = disabled;
         rustSettingsState = null;
       }
+      macSyncMic?.();
     }
     const nativeRate = document.getElementById('nativeRate');
     const nativeMbps = document.getElementById('nativeMbps');
@@ -1243,7 +1298,7 @@
         tip.style.cssText='font-size:13px;margin-bottom:10px;line-height:1.6';
         tip.textContent='首次錄影請在「系統設定 → 隱私權與安全性」允許螢幕與系統音訊錄製，並依需要允許麥克風、相機。變更權限後請按 ⌘Q 結束再重開。';
         row(recordingEngine).after(tip);
-        byId('checkUpdatesBtn').hidden=true;
+        byId('checkUpdatesBtn').textContent='檢查 Mac 更新';
       }
       const quality = row(advancedQuality), codec = row(advancedCodec);
       const status = byId('advancedCodecHint');
@@ -1292,7 +1347,7 @@
         hide(row(advancedAutoConvert), !post);
         hide(capture,native || (isMacAdvanced && format==='mp4' && !post));
         hide(micDeviceSelect,native);
-        micDeviceSelect.previousElementSibling.textContent=native?(isMacAdvanced?'使用 Mac 預設麥克風':'使用 Windows 預設麥克風'):'加入您的語音旁白解說';
+        micDeviceSelect.previousElementSibling.textContent=native?(isMacAdvanced?'測試與錄影時會顯示麥克風音量':'使用 Windows 預設麥克風'):'加入您的語音旁白解說';
         const effect=backgroundEffectSelect.value;
         hide(row(cameraQualitySelect).parentElement,!isMacAdvanced && native && effect==='none');
         byId('virtualPhotoRow').hidden=effect!=='image';
@@ -1338,6 +1393,7 @@
       sync();
     }
     if (isAdvanced) desktopRecorder.onRustEvent(event => {
+      if(isMacAdvanced && event.event==='micLevel'){macLevel(event);return}
       if (event.event === 'cameraSize' && isPreparing && cameraStream && (isMacAdvanced || backgroundEffectSelect.value!=='none')) {
         cameraTarget={width:event.width,height:event.height};
         if(isMacAdvanced && backgroundEffectSelect.value==='none'){
@@ -1415,7 +1471,7 @@
         status.textContent = '正在檢查新版本…';
         try {
           const result = await desktopRecorder.checkForUpdates();
-          status.textContent = result.status === 'available' ? `發現新版本 v${result.latestVersion}，可前往下載頁更新。` : result.status === 'unpublished' ? `尚無公開發布的${isAdvanced ? '進階版' : '輕量版'}版本，暫時無法比對更新。` : `目前 v${result.currentVersion} 已是最新可用版本。`;
+          status.textContent = result.status === 'available' ? `發現新版本 v${result.latestVersion}，可前往下載頁更新。` : result.status === 'unpublished' ? `尚無公開發布的${isMacAdvanced ? '相符 Mac 進階版' : isAdvanced ? '進階版' : '輕量版'}版本，暫時無法比對更新。` : `目前 v${result.currentVersion} 已是最新可用版本。`;
           downloadButton.hidden = result.status !== 'available';
         } catch (error) { status.textContent = '檢查更新失敗，請確認網路後重試。' + error.message; }
         finally { button.disabled = false; }
@@ -2992,7 +3048,7 @@
       const nativeFormat = advancedFormat.value;
       const prepared = await desktopRecorder.prepareRecording({
         engine:'rust',camera,watermark,
-        ...(isMacAdvanced?{crop:macCrop,maxEdge:Number(document.getElementById('macResolution').value),requireHardware:document.getElementById('macHardware').value==='required'}:{}),fps:Number(nativeFps.value),mbps, suggestedName:`${getRecordingBaseName()}.${advancedFormat.value}`,
+        ...(isMacAdvanced?{microphoneName:macMic.value,crop:macCrop,maxEdge:Number(document.getElementById('macResolution').value),requireHardware:document.getElementById('macHardware').value==='required'}:{}),fps:Number(nativeFps.value),mbps, suggestedName:`${getRecordingBaseName()}.${advancedFormat.value}`,
         format:advancedFormat.value, quality:advancedQuality.value, codec:advancedCodec.value,
         systemAudio:sysAudioToggle.checked, microphone:micToggle.checked,
         software:!isMacAdvanced && document.getElementById('rustEncoderMode').value === 'software'
@@ -3022,6 +3078,7 @@
 
     // 啟動錄製流程
     async function startRecording() {
+      if(macMicBusy){alert('請等候麥克風測試完成。');return}
       if (isRecording || editorExportBusy || isPreparing || desktopFinalizing || (mediaRecorder && mediaRecorder.state !== 'inactive')) return;
       if(cameraToggle.checked && isCameraVisible && backgroundEffectSelect.value==='image' && !backgroundPhoto){
         alert('請先選擇背景圖片。');return;

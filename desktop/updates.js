@@ -9,7 +9,12 @@ function findUpdate(releases, currentVersion, edition = 'lite') {
   const current = parse(currentVersion);
   if (!current) throw new Error('無法辨識目前版本');
   const asset = edition === 'advanced' ? /^Screenrecorder-Pro-Advanced-.*-Portable\.exe$/i : /^Screenrecorder-Pro-Lite-.*-Portable\.exe$/i;
-  const candidates = releases.filter(r => !r.draft && (edition === 'advanced' || !r.prerelease) && parse(r.tag_name) &&
+  const mac=/^mac-(arm64|x64)$/.exec(edition);
+  const candidates = mac ? releases.filter(r=>{
+    if(r.draft || !parse(r.tag_name) || (current[3]===1000000 && (r.prerelease || r.tag_name.includes('-beta.'))))return false;
+    const version=r.tag_name.replace(/^(?:advanced-)?v?/,'');
+    return r.assets?.some(a=>a.name==='Screenrecorder-Pro-Advanced-'+version+'-Mac-'+mac[1]+'.dmg');
+  }) : releases.filter(r => !r.draft && (edition === 'advanced' || !r.prerelease) && parse(r.tag_name) &&
     r.assets?.some(a => asset.test(a.name)));
   candidates.sort((a, b) => compare(parse(b.tag_name), parse(a.tag_name)));
   if (!candidates.length) return { status: 'unpublished', currentVersion, releasesUrl };
@@ -19,7 +24,7 @@ function findUpdate(releases, currentVersion, edition = 'lite') {
 function checkForUpdates(currentVersion, edition = 'lite') {
   return new Promise((resolve, reject) => {
     const request = https.get('https://api.github.com/repos/harmonica80/Screenrecorder/releases?per_page=100', {
-      headers: { 'User-Agent': 'Screenrecorder-Pro-Lite', Accept: 'application/vnd.github+json' }
+      headers: { 'User-Agent': edition.startsWith('mac-')?'Screenrecorder-Pro-Mac':'Screenrecorder-Pro-Lite', Accept: 'application/vnd.github+json' }
     }, response => {
       if (response.statusCode !== 200) {
         response.resume();

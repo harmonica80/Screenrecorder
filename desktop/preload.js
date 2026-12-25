@@ -45,6 +45,8 @@ contextBridge.exposeInMainWorld('desktopRecorderBridge', {
   macSettings:()=>ipcRenderer.invoke('capture:settings'),
   macSystemPicker:()=>ipcRenderer.invoke('capture:system-picker'),
   clearMacPicker:()=>ipcRenderer.invoke('capture:clear-picker'),
+  macMicrophones: () => ipcRenderer.invoke('mac:microphones'),
+  testMacMic: id => ipcRenderer.invoke('mac:mic-test',id),
   listRustSources: kind => ipcRenderer.invoke('capture:rust-sources', kind),
   sendCameraFrame: bytes => ipcRenderer.invoke('recording:camera-frame', bytes),
   startRustRecording: () => ipcRenderer.invoke('recording:rust-start'),

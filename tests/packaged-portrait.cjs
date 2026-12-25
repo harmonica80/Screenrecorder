@@ -56,6 +56,8 @@ const assert=require('node:assert/strict');
         check(recordingEngine.value==='rust' && !watermarkToggle.checked && !nativeWatermark(),'Mac native-only restored settings');
         check(!displaySurfaceMode.querySelector('[value="region"]').disabled,'region available');
         check(document.getElementById('macResolution').value==='4096','Retina default');
+        check(document.getElementById('macResolution').options.length===4 && document.getElementById('macResolution').options[3].value==='1280','Mac resolution choices');
+        check(document.getElementById('macMicDevice') && document.getElementById('micTest') && !document.getElementById('checkUpdatesBtn').hidden,'Mac microphone and updates');
         watermarkToggle.checked=true;watermarkTypeSelect.value='datetime';
         check(nativeWatermark().clock,'date/time stamp');
         watermarkToggle.checked=false;

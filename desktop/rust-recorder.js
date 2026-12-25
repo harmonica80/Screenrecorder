@@ -50,7 +50,7 @@ async function resolveCamera(ffmpeg, label) {
 }
 
 function macOptions({crop,source,maxEdge,requireHardware}){
-  const extra={maxEdge:[1920,2560,4096].includes(maxEdge)?maxEdge:4096,requireHardware:requireHardware===true};
+  const extra={maxEdge:[1280,1920,2560,4096].includes(maxEdge)?maxEdge:4096,requireHardware:requireHardware===true};
   if(crop){
     const {x,y,width,height}=crop;
     if(!source.startsWith('monitor:') || ![x,y,width,height].every(Number.isFinite) ||

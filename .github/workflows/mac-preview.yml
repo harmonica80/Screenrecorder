@@ -39,7 +39,7 @@ jobs:
           export MACOSX_DEPLOYMENT_TARGET=14.2
           rustc --edition 2021 -O --crate-type staticlib --target "$target-apple-darwin" core.rs -o libcoremac.a
           swiftc -swift-version 5 -target "${target/aarch64/arm64}-apple-macosx14.2" -O -parse-as-library -import-objc-header core.h Capture.swift libcoremac.a -o ../../vendor/native/screenrecorder-native
-      - run: node --test desktop/mac-sources.test.js
+      - run: node --test desktop/mac-sources.test.js desktop/mac-phase4.test.js
       - run: npm ci
       - name: Prepare native FFmpeg and offline portrait models
         run: |
@@ -88,6 +88,9 @@ jobs:
           codesign --force --sign - "$ff"
           codesign --deep --force --sign - "$app"
           codesign --verify --deep --strict "$app"
+          for key in NSMicrophoneUsageDescription NSCameraUsageDescription NSScreenCaptureUsageDescription NSAudioCaptureUsageDescription; do
+            test -n "$(/usr/libexec/PlistBuddy -c "Print :$key" "$app/Contents/Info.plist")"
+          done
           if [ "$ARCH" = x64 ]; then "$ff" -version; fi
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
           lipo "$app/Contents/MacOS/$exe" -verify_arch "${ARCH/x64/x86_64}"
@@ -102,7 +105,7 @@ jobs:
           mkdir dmg
           ditto "$APP_PATH" "dmg/$(basename "$APP_PATH")"
           ln -s /Applications dmg/Applications
-          image="Screenrecorder-Pro-Advanced-0.3.0-beta.16-Mac-$ARCH.dmg"
+          image="Screenrecorder-Pro-Advanced-0.3.0-beta.17-Mac-$ARCH.dmg"
           for delay in 0 10 30; do
             sleep "$delay"
             if hdiutil create -ov -volname 'Screenrecorder Pro' -srcfolder dmg -format UDZO "$image"; then
@@ -110,10 +113,13 @@ jobs:
             fi
           done
           hdiutil verify "$image"
-          shasum -a 256 "$image"
+          shasum -a 256 "$image" > "$image.sha256"
+          shasum -a 256 -c "$image.sha256"
       - uses: actions/upload-artifact@v4
         with:
-          name: Screenrecorder-Pro-Advanced-0.3.0-beta.16-Mac-${{ matrix.arch }}
-          path: '*.dmg'
+          name: Screenrecorder-Pro-Advanced-0.3.0-beta.17-Mac-${{ matrix.arch }}
+          path: |
+            *.dmg
+            *.dmg.sha256
           if-no-files-found: error
           retention-days: 14

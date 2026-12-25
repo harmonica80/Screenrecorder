@@ -42,6 +42,7 @@ struct Options:Decodable {
     let fps:Int
     let mbps:Int?
     let microphone,systemAudio:Bool
+    let microphoneName:String?
 }
 final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataOutputSampleBufferDelegate {
     let q=DispatchQueue(label:"tw.shuwen.capture")
@@ -217,11 +218,14 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
         dir=URL(fileURLWithPath:o.output).deletingLastPathComponent().appendingPathComponent(".rec-"+UUID().uuidString)
         super.init()
     }
-    func setup(_ w:Int,_ h:Int) throws {
+    func dimensions(_ w:Int,_ h:Int) {
         let scale=min(1.0,Double(o.maxEdge ?? 4096)/Double(max(w,h)))
         width=max(2,Int(Double(w)*scale)/2*2)
         height=max(2,Int(Double(h)*scale)/2*2)
         rate=o.mbps ?? (o.quality=="high" ? 8 : o.quality=="small" ? 2 : 4)
+    }
+    func setup(_ w:Int,_ h:Int) throws {
+        dimensions(w,h)
         try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
         checkStorage()
         if let s=o.watermark {prepareStamp(s)}
@@ -244,31 +248,13 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
         writer.startSession(atSourceTime:.zero)
         if let c=o.camera {configureCamera(c)}
     }
-    func start() async throws {
-        let content=try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
-        let filter:SCContentFilter
-        if let d=content.displays.first(where:{"monitor:"+String($0.displayID)==o.source}) {
-            filter=SCContentFilter(display:d,excludingWindows:[])
-        } else if let w=content.windows.first(where:{"window:"+String($0.windowID)==o.source}) {
-            filter=SCContentFilter(desktopIndependentWindow:w)
-        } else {fail("選擇的螢幕或視窗已不存在，請重新選擇。")}
-        let factor=CGFloat(filter.pointPixelScale)
-        let cfg=SCStreamConfiguration()
-        let area=o.crop?.rect(filter.contentRect.size) ?? CGRect(origin:.zero,size:filter.contentRect.size)
-        guard area.width*factor>=16,area.height*factor>=16 else {fail("錄影範圍太小，請重新框選。")}
-        if o.crop != nil {cfg.sourceRect=area}
-        try setup(Int(area.width*factor),Int(area.height*factor))
-        cfg.width=width;cfg.height=height;cfg.showsCursor=true
-        cfg.pixelFormat=kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-        cfg.minimumFrameInterval=CMTime(value:1,timescale:Int32(o.fps))
-        cfg.queueDepth=width*height>4000000 ? 3 : 4
-        cfg.capturesAudio=o.systemAudio;cfg.sampleRate=48000;cfg.channelCount=2
-        let sc=SCStream(filter:filter,configuration:cfg,delegate:self)
-        stream=sc
-        try sc.addStreamOutput(self,type:.screen,sampleHandlerQueue:q)
-        if o.systemAudio {try sc.addStreamOutput(self,type:.audio,sampleHandlerQueue:q)}
-        if o.microphone {
-            guard let device=AVCaptureDevice.default(for:.audio) else {fail("找不到預設麥克風。")}
+    var testing=false
+    var meterTime=0.0
+    var peak:Float=0
+    func startMic() throws {
+            let id=o.microphoneName ?? ""
+            guard let device=id.isEmpty ? AVCaptureDevice.default(for:.audio) : AVCaptureDevice.devices(for:.audio).first(where:{$0.uniqueID==id})
+            else {fail("找不到指定的麥克風，請重新整理裝置並選擇。")}
             let session=AVCaptureSession()
             let source=try AVCaptureDeviceInput(device:device)
             let sink=AVCaptureAudioDataOutput()
@@ -281,7 +267,38 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
             sink.setSampleBufferDelegate(self,queue:q)
             mic=session
             session.startRunning()
+            if !session.isRunning {fail("麥克風啟動失敗。")}
+    }
+    func start(inspect:Bool=false) async throws {
+        let content=try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
+        let filter:SCContentFilter
+        if let d=content.displays.first(where:{"monitor:"+String($0.displayID)==o.source}) {
+            filter=SCContentFilter(display:d,excludingWindows:[])
+        } else if let w=content.windows.first(where:{"window:"+String($0.windowID)==o.source}) {
+            filter=SCContentFilter(desktopIndependentWindow:w)
+        } else {fail("選擇的螢幕或視窗已不存在，請重新選擇。")}
+        let factor=CGFloat(filter.pointPixelScale)
+        let cfg=SCStreamConfiguration()
+        let area=o.crop?.rect(filter.contentRect.size) ?? CGRect(origin:.zero,size:filter.contentRect.size)
+        guard area.width*factor>=16,area.height*factor>=16 else {fail("錄影範圍太小，請重新框選。")}
+        if o.crop != nil {cfg.sourceRect=area}
+        if inspect {
+            dimensions(Int(area.width*factor),Int(area.height*factor))
+            send("plan",["originalWidth":Int(filter.contentRect.width*factor),"originalHeight":Int(filter.contentRect.height*factor),
+                "areaWidth":Int(area.width*factor),"areaHeight":Int(area.height*factor),"width":width,"height":height,"rate":rate])
+            return
         }
+        try setup(Int(area.width*factor),Int(area.height*factor))
+        cfg.width=width;cfg.height=height;cfg.showsCursor=true
+        cfg.pixelFormat=kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        cfg.minimumFrameInterval=CMTime(value:1,timescale:Int32(o.fps))
+        cfg.queueDepth=width*height>4000000 ? 3 : 4
+        cfg.capturesAudio=o.systemAudio;cfg.sampleRate=48000;cfg.channelCount=2
+        let sc=SCStream(filter:filter,configuration:cfg,delegate:self)
+        stream=sc
+        try sc.addStreamOutput(self,type:.screen,sampleHandlerQueue:q)
+        if o.systemAudio {try sc.addStreamOutput(self,type:.audio,sampleHandlerQueue:q)}
+        if o.microphone {try startMic()}
         try await sc.startCapture()
         q.async {
             if self.hasLayers {self.scheduleCamera()}
@@ -334,11 +351,12 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
         if first {send("ready",["width":width,"height":height,"fps":o.fps,"mbps":rate,"encoder":"VideoToolbox "+videoName,"camera":o.camera != nil,"watermark":o.watermark != nil])}
     }
     func captureOutput(_ output:AVCaptureOutput,didOutput b:CMSampleBuffer,from connection:AVCaptureConnection){
+        if testing {audio(b,1,0);return}
         guard let sync=mic?.masterClock else {return}
         audio(b,1,CMSyncConvertTime(b.presentationTimeStamp,from:sync,to:CMClockGetHostTimeClock()).seconds)
     }
     func audio(_ b:CMSampleBuffer,_ id:Int32,_ t:Double){
-        guard !stopping,clock != nil,b.isValid else {return}
+        guard !stopping,(testing || clock != nil),b.isValid else {return}
         guard let desc=b.formatDescription,let fmt=CMAudioFormatDescriptionGetStreamBasicDescription(desc)?.pointee,
               fmt.mSampleRate==48000,fmt.mBitsPerChannel==32,fmt.mFormatFlags & kAudioFormatFlagIsFloat != 0,
               (1...2).contains(fmt.mChannelsPerFrame) else {fail("音訊格式不相容，請檢查 Mac 音訊裝置。")}
@@ -353,6 +371,17 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
         guard list.allSatisfy({$0.mData != nil && Int($0.mDataByteSize)>=n*Int(stride)*4}) else {return}
         let left=list[0].mData!.assumingMemoryBound(to:Float.self)
         let right=list.count==2 ? list[1].mData!.assumingMemoryBound(to:Float.self) : left.advanced(by:Int(stride)-1)
+        if id==1 {
+            withExtendedLifetime(block){
+                for i in 0..<n {peak=max(peak,abs(left[i*Int(stride)]))}
+            }
+            let time=now()
+            if time-meterTime>=0.1 {
+                send("micLevel",["peak":min(1,peak),"test":testing])
+                peak=0;meterTime=time
+            }
+            if testing {return}
+        }
         let result=withExtendedLifetime(block){sound(clock,id,t,left,right,stride,Int32(n))}
         if result != 0 {fail("無法寫入音訊，請檢查磁碟空間與音訊裝置。")}
     }
@@ -458,9 +487,21 @@ func nativeSources(_ kind:String) async throws {
             do {try await nativeSources(CommandLine.arguments[2]);return}
             catch {fail(error.localizedDescription)}
         }
+        if CommandLine.arguments.contains("--mics") {
+            send("devices",["devices":AVCaptureDevice.devices(for:.audio).map{["id":$0.uniqueID,"name":$0.localizedName]}])
+            return
+        }
         guard let line=readLine() else {exit(1)}
         do {
             let capture=Capture(try JSONDecoder().decode(Options.self,from:Data(line.utf8)))
+            if CommandLine.arguments.contains("--inspect") {try await capture.start(inspect:true);return}
+            if CommandLine.arguments.contains("--mic-test") {
+                capture.testing=true
+                try capture.startMic()
+                try await Task.sleep(nanoseconds:5_000_000_000)
+                capture.mic?.stopRunning()
+                return
+            }
             if CommandLine.arguments.contains("--self-test") {try capture.fixture()}
             else {
                 try await capture.start()
