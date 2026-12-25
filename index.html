@@ -3013,7 +3013,7 @@
       lastResumeTime = Date.now();
       recordingStartedAt = new Date();
       timerInterval = setInterval(updateTimer, 1000);
-      nativeSummary = 'Rust · ' + engine.encoder + ' · ' + engine.width + '×' + engine.height + ' · ' + engine.fps + ' fps'
+      nativeSummary = 'Rust · ' + (engine.encoder.startsWith('libx')?'CPU ':'硬體編碼 ') + engine.encoder + (engine.gpuCrop?' · GPU 框選':'') + ' · ' + engine.width + '×' + engine.height + ' · ' + engine.fps + ' fps'
         + (engine.mbps ? ' · 目標 ' + engine.mbps + ' Mbps' : '')
         + (camera?.processed ? ' · '+backgroundEffectSelect.selectedOptions[0].text : engine.camera ? ' · 攝影機' : '') + (engine.watermark ? ' · 浮水印' : '')
         + (!engine.watermark && !engine.camera ? ' · 原始影像直錄' : '');

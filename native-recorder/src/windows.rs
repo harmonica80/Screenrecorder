@@ -70,15 +70,8 @@ impl Crop {
             && self.width%2==0 && self.height%2==0
             && self.width<=w && self.height<=h && self.x<=w-self.width && self.y<=h-self.height
     }
-    fn extract(self, pixels:&[u8]) -> Vec<u8> {
-        let stride=self.source_width as usize*4;
-        let offset=self.x as usize*4;
-        let len=self.width as usize*4;
-        let mut out=Vec::with_capacity(len*self.height as usize);
-        for row in pixels.chunks_exact(stride).skip(self.y as usize).take(self.height as usize) {
-            out.extend_from_slice(&row[offset..offset+len]);
-        }
-        out
+    fn bounds(self)->(u32,u32,u32,u32){
+        (self.x,self.y,self.x+self.width,self.y+self.height)
     }
 }
 fn dimensions(w:u32,h:u32,limit:u32)->(u32,u32){
@@ -120,6 +113,8 @@ struct CaptureFlags {
 struct Capture {
     flags: CaptureFlags,
     last: Instant,
+    // At most one frame in the writer, one published and one being populated.
+    slots: [Arc<Vec<u8>>;3],
 }
 impl GraphicsCaptureApiHandler for Capture {
     type Flags = CaptureFlags;
@@ -127,6 +122,7 @@ impl GraphicsCaptureApiHandler for Capture {
     fn new(ctx: Context<Self::Flags>) -> Result<Self> {
         Ok(Self {
             flags: ctx.flags,
+            slots:Default::default(),
             last: Instant::now() - Duration::from_secs(1),
         })
     }
@@ -146,23 +142,33 @@ impl GraphicsCaptureApiHandler for Capture {
         drop(clock);
         self.last = Instant::now();
         let (width, height) = (frame.width(), frame.height());
-        // Exactly one latest frame is retained; encoder backpressure cannot grow a queue.
-        let buffer = frame.buffer()?;
-        let mut packed = Vec::new();
-        let data = buffer.as_nopadding_buffer(&mut packed);
-        let (width,height,bytes)=if let Some(area)=self.flags.crop {
-            if !area.valid(width,height) || data.len()!=width as usize*height as usize*4 {
+        let Some(slot)=self.slots.iter_mut().find(|s|Arc::strong_count(s)==1) else {return Ok(())};
+        let Some(bytes)=Arc::get_mut(slot) else {return Ok(())};
+        let buffer=if let Some(area)=self.flags.crop {
+            if !area.valid(width,height){
                 fail(&self.flags.failure,"螢幕尺寸已改變，請重新框選。");
                 control.stop();
                 return Ok(());
             }
-            (area.width,area.height,area.extract(data))
-        } else {(width,height,data.to_vec())};
-        *self.flags.latest.lock().unwrap() = Some(Pixels {
-            width,
-            height,
-            bytes: Arc::new(bytes),
-        });
+            // D3D11 CopySubresourceRegion: only map pixels inside the selection.
+            let (x,y,right,bottom)=area.bounds();
+            frame.buffer_crop(x,y,right,bottom)?
+        } else {frame.buffer()?};
+        let (width,height)=(buffer.width(),buffer.height());
+        let needed=width as usize*height as usize*4;
+        if needed==0 || needed>160_000_000 {return Err("畫面尺寸不支援".into())}
+        if buffer.has_padding(){
+            // The capture library writes compact rows straight into our owned slot.
+            bytes.truncate(needed);
+            if buffer.as_nopadding_buffer(bytes).len()!=needed {return Err("畫面資料不完整".into())}
+        } else {
+            bytes.clear();
+            let mut buffer=buffer;
+            let raw=buffer.as_raw_buffer();
+            if raw.len()!=needed {return Err("畫面資料不完整".into())}
+            bytes.extend_from_slice(raw);
+        }
+        *self.flags.latest.lock().unwrap()=Some(Pixels{width,height,bytes:slot.clone()});
         Ok(())
     }
     fn on_closed(&mut self) -> Result<()> {
@@ -383,42 +389,40 @@ fn audio(
     });
     Ok(AudioCapture { stream, writer })
 }
-fn encoder(config: &Config, width: u32, height: u32) -> String {
-    let hevc = config.codec == "h265";
+fn hardware_rate(config:&Config)->String {
+    let rate=config.mbps.unwrap_or(match config.quality.as_str(){"high"=>8,"small"=>2,_=>4});
+    format!("{rate}M")
+}
+fn output_filter(cmd:&mut Command,input:(u32,u32),output:(u32,u32)){
+    if input!=output {
+        cmd.args(["-vf",&format!("scale={}:{}:flags=bicubic,setsar=1",output.0,output.1)]);
+    }
+}
+fn profiles(name:&str)->[&'static str;2] {
+    if name.ends_with("_nvenc"){["bgra","yuv420p"]}else{["nv12","yuv420p"]}
+}
+fn encoder(config:&Config,input:(u32,u32),output:(u32,u32))->(String,&'static str){
+    let hevc=config.codec=="h265";
     if !config.software {
-        let names = if hevc {
-            ["hevc_nvenc", "hevc_qsv", "hevc_amf"]
-        } else {
-            ["h264_nvenc", "h264_qsv", "h264_amf"]
-        };
+        let names=if hevc {["hevc_nvenc","hevc_qsv","hevc_amf"]}else{["h264_nvenc","h264_qsv","h264_amf"]};
+        let source=format!("color=size={}x{}:rate={},format=bgra",input.0,input.1,config.fps);
+        let rate=hardware_rate(config);
         for name in names {
-            // Probe actual encoding, not just the compiled encoder list.
-            let result = command(config)
-                .args([
-                    "-f",
-                    "lavfi",
-                    "-i",
-                    &format!("color=size={width}x{height}:rate={}", config.fps),
-                    "-frames:v",
-                    "2",
-                    "-c:v",
-                    name,
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-f",
-                    "null",
-                    "-",
-                ])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-            if result.is_ok_and(|status| status.success()) {
-                return name.into();
+            for pixel in profiles(name) {
+                let mut probe=command(config);
+                probe.args(["-f","lavfi","-i",&source,"-frames:v","2","-c:v",name]);
+                // Probe the same input, resize, target rate and GOP as the recording.
+                let filter=if input==output {format!("format={pixel}")}else{
+                    format!("scale={}:{}:flags=bicubic,setsar=1,format={pixel}",output.0,output.1)
+                };
+                let result=probe.args(["-vf",&filter,"-b:v",&rate,"-pix_fmt",pixel,
+                    "-g",&(config.fps*2).to_string(),"-f","null","-"])
+                    .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+                if result.is_ok_and(|status|status.success()){return (name.into(),pixel)}
             }
         }
     }
-    if hevc { "libx265" } else { "libx264" }.into()
+    ((if hevc {"libx265"}else{"libx264"}).into(),"yuv420p")
 }
 struct EncoderProcess(Child);
 impl Drop for EncoderProcess {
@@ -590,13 +594,14 @@ fn record(mut config: Config) -> Result<()> {
     };
     let width = first.width + first.width % 2;
     let height = first.height + first.height % 2;
+    drop(first);
     if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 40_000_000 {
         return Err("畫面尺寸不支援".into());
     }
     let limit=config.max_edge.unwrap_or(4096);
     if ![1280,1920,2560,4096].contains(&limit){return Err("不支援的解析度".into())}
     let (out_w,out_h)=dimensions(width,height,limit);
-    let selected_encoder = encoder(&config, out_w, out_h);
+    let (selected_encoder,pixel)=encoder(&config,(width,height),(out_w,out_h));
     let mut watermark = config
         .watermark
         .take()
@@ -667,9 +672,7 @@ fn record(mut config: Config) -> Result<()> {
         "-c:v",
         &selected_encoder,
     ]);
-    if (out_w,out_h)!=(width,height) {
-        cmd.args(["-vf",&format!("scale={out_w}:{out_h}:flags=bicubic,setsar=1")]);
-    }
+    output_filter(&mut cmd,(width,height),(out_w,out_h));
     let quality = match config.quality.as_str() {
         "high" => 18,
         "small" => 28,
@@ -691,17 +694,12 @@ fn record(mut config: Config) -> Result<()> {
             cmd.args(["-x265-params", "pools=2:frame-threads=2:log-level=error"]);
         }
     } else {
-        let bitrate = match config.quality.as_str() {
-            "high" => "8M",
-            "small" => "2M",
-            _ => "4M",
-        };
-        cmd.args(["-b:v", bitrate]);
+        cmd.args(["-b:v",&hardware_rate(&config)]);
     }
     let child = cmd
         .args([
             "-pix_fmt",
-            "yuv420p",
+            pixel,
             "-g",
             &(fps * 2).to_string(),
             "-cluster_time_limit",
@@ -721,10 +719,11 @@ fn record(mut config: Config) -> Result<()> {
     }
     clock.lock().unwrap().start(Instant::now());
     let writer_clock = clock.clone();
+    let is_crop=config.crop.is_some();
     let writer_failure = failure.clone();
     let video_writer = thread::spawn(move || -> Result<u64> {
         let mut count = 0_u64;
-        let mut output = vec![0_u8; width as usize * height as usize * 4];
+        let mut output = Vec::new();
         loop {
             let state = writer_clock.lock().unwrap();
             let elapsed = state.elapsed(Instant::now()).unwrap_or_default();
@@ -755,6 +754,7 @@ fn record(mut config: Config) -> Result<()> {
                     && p.width == width
                     && p.height == height;
                 if !direct {
+                    output.resize(width as usize * height as usize * 4,0u8);
                     if p.width < width || p.height < height {
                         output.fill(0);
                     }
@@ -783,7 +783,7 @@ fn record(mut config: Config) -> Result<()> {
                 count += 1;
                 if count == 1 {
                     emit(
-                        json!({"event":"ready","encoder":selected_encoder,"width":out_w,"height":out_h,"fps":fps,"mbps":mbps,"camera":camera.is_some(),"watermark":watermark.is_some()}),
+                        json!({"event":"ready","pixel":pixel,"gpuCrop":is_crop,"encoder":selected_encoder,"width":out_w,"height":out_h,"fps":fps,"mbps":mbps,"camera":camera.is_some(),"watermark":watermark.is_some()}),
                     );
                 }
                 if count % fps == 0 {
@@ -973,12 +973,17 @@ mod geometry_tests {
         assert_eq!(dimensions(480,320,1280),(480,320));
     }
     #[test]
+    fn prefer_gpu_input_with_compatible_fallback(){
+        assert_eq!(profiles("h264_nvenc"),["bgra","yuv420p"]);
+        assert_eq!(profiles("hevc_qsv"),["nv12","yuv420p"]);
+        assert_eq!(profiles("h264_amf"),["nv12","yuv420p"]);
+    }
+    #[test]
     fn only_selected_pixels_reach_compositor(){
         let area=Crop{x:8,y:5,width:32,height:32,source_width:40,source_height:40};
         assert!(area.valid(40,40));
         assert!(!area.valid(41,40));
-        let mut input=vec![255u8;40*40*4];
-        for row in 5..37 {input[(row*40+8)*4..(row+1)*40*4].fill(7)}
-        assert_eq!(area.extract(&input),vec![7u8;32*32*4]);
+        assert_eq!(area.bounds(),(8,5,40,37));
+        assert!(!Crop{x:9,..area}.valid(40,40));
     }
 }

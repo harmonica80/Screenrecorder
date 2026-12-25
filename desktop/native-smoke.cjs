@@ -29,7 +29,7 @@ const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
   }, event => { events.push(event); console.log(JSON.stringify(event)); });
   try {
     const ready = await recording.ready;
-    if (ready.width!==480 || ready.height!==320 || ready.fps!==24 || ready.mbps!==6 || !ready.watermark) throw new Error('Wrong native profile');
+    if (!ready.gpuCrop || ready.pixel!=='yuv420p' || ready.width!==480 || ready.height!==320 || ready.fps!==24 || ready.mbps!==6 || !ready.watermark) throw new Error('Wrong native profile');
     await delay(1200);
     await recording.pause(true);
     await delay(1200);
@@ -49,7 +49,7 @@ const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
   const overlayFile=path.join(folder,'camera.mp4');
   let timer;
   const overlay=createRustRecording(binary,ffmpeg,overlayFile,{
-    source:sources[0].id,format:'mp4',codec:'h264',quality:'small',software:true,fps:24,
+    source:sources[0].id,format:'mp4',codec:'h264',quality:'small',software:false,fps:24,
     camera:{processed:true,device:'processed',shape:'square',x:0,y:0,width:0.2,aspect:1}
   }, event=>{
     if(event.event!=='cameraSize')return;
@@ -59,7 +59,8 @@ const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
   });
   try{
     const ready=await overlay.ready;
-    if(!ready.camera)throw Error('No camera');
+    if(!ready.camera || ready.gpuCrop || !['nv12','yuv420p','bgra'].includes(ready.pixel))throw Error('Invalid camera profile');
+    console.log('Selected encoder',ready.encoder,ready.pixel);
     await delay(650);
     await overlay.pause(true);await delay(200);await overlay.pause(false);
     await delay(650);
