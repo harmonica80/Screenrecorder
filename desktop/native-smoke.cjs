@@ -14,7 +14,7 @@ const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
   if (!sources.length) throw new Error('Windows CI has no capture display');
   for (const source of sources) {
     const p=source.preview;
-    if (!p?.bgra || p.w*p.h*8 !== p.bgra.length || p.w>480 || p.h>300) throw new Error('Missing Rust monitor preview');
+    if (!p?.bgra || p.w*p.h*8 !== p.bgra.length || p.w>960 || p.h>600) throw new Error('Missing Rust monitor preview');
     console.log('Native monitor preview',source.name,p.w,p.h);
   }
   const folder = path.resolve('native-smoke-output');
@@ -23,12 +23,13 @@ const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
   const events = [];
   const recording = createRustRecording(binary,ffmpeg,file,{
     source:sources[0].id,format:'mp4',codec:'h264',quality:'small',software:true,
-    systemAudio:false,microphone:false,fps:24,mbps:6,
+    systemAudio:false,microphone:false,fps:24,mbps:6,maxEdge:1280,
+    crop:{x:32,y:32,width:480,height:320,sourceWidth:sources[0].preview.width,sourceHeight:sources[0].preview.height},
     watermark:{texture:{w:1,h:1,hex:'ff0000ff'},width:0.12,position:'top-left',mx:0,my:0}
   }, event => { events.push(event); console.log(JSON.stringify(event)); });
   try {
     const ready = await recording.ready;
-    if (ready.fps!==24 || ready.mbps!==6 || !ready.watermark) throw new Error('Wrong native profile');
+    if (ready.width!==480 || ready.height!==320 || ready.fps!==24 || ready.mbps!==6 || !ready.watermark) throw new Error('Wrong native profile');
     await delay(1200);
     await recording.pause(true);
     await delay(1200);
@@ -37,6 +38,8 @@ const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
     await recording.finalize();
     if (recording.result.seconds < 2 || recording.result.seconds > 3.5) throw new Error('Pause leaked into video duration');
     await exec(ffmpeg,['-v','error','-i',file,'-f','null','-'],{windowsHide:true,timeout:60000});
+    const decoded=await exec(ffmpeg,['-hide_banner','-i',file,'-frames:v','1','-f','null','-'],{windowsHide:true});
+    if(!decoded.stderr.includes('480x320'))throw Error('Unexpected crop dimensions');
     const {stdout} = await exec(ffmpeg,['-v','error','-i',file,'-frames:v','1','-vf','crop=8:8:4:4,scale=1:1','-pix_fmt','rgb24','-f','rawvideo','pipe:1'],{encoding:'buffer',windowsHide:true});
     if (stdout.length!==3 || stdout[0]<180 || stdout[1]>60 || stdout[2]>60) throw new Error('Red layer missing in decoded MP4');
     if (events.some(e=>e.event==='warning'||e.event==='error')) throw new Error('Capture reported a warning/error');

@@ -9,12 +9,13 @@ async function run() {
   const choose=(el,value)=>{el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}))};
   const visible=el=>el.getClientRects().length>0;
   if (recordingAdvancedPanel.classList.contains('panel-collapsed')) recordingAdvancedPanelToggle.click();
+  check(!visible(recordingEngine)&&recordingEngine.value==='rust','Rust default');
+  check(!displaySurfaceMode.querySelector('[value=region]').disabled,'region enabled');
+  check(id('nativeMaxEdge').options.length===4 && id('nativeMaxEdge').value==='4096','resolution options');
+  check(id('nativeMic').options[1]?.value==='USB test','native inputs');
+  choose(id('nativeMic'),'USB test');
+  check(window.recordingPreferences.storage.getItem('windowsNativeMic')==='USB test','remember microphone');
   choose(advancedFormat,'webm');
-  check(!visible(advancedCodec)&&!visible(advancedRecordingMode)&&visible(encodingPresetSelect),'WebM controls');
-  choose(advancedFormat,'mp4');
-  choose(advancedRecordingMode,'post');
-  check(visible(advancedAutoConvert)&&visible(encodingPresetSelect),'post conversion');
-  choose(recordingEngine,'rust');
   check(advancedFormat.value==='mp4'&&!visible(advancedAutoConvert)&&!visible(advancedRecordingMode)&&!visible(encodingPresetSelect),'Rust only');
   check(visible(nativeRate)&&visible(advancedQuality)&&!visible(micDeviceSelect),'Rust auto');
   choose(backgroundEffectSelect,'image');
@@ -93,15 +94,8 @@ async function run() {
   choose(advancedFormat,'mkv');
   check(!visible(encodingPresetSelect)&&visible(advancedCodec),'native mkv');
   choose(recordingEngine,'browser');
-  choose(advancedRecordingMode,'direct');
-  choose(advancedCodec,'auto');
-  check(!visible(advancedQuality)&&!visible(advancedAutoConvert),'MKV remux');
-  choose(advancedCodec,'h265');
-  check(visible(advancedQuality),'MKV transcode');
-  choose(advancedFormat,'mp4');
-  check(visible(encodingPresetSelect)&&!visible(advancedAutoConvert),'direct MP4');
+  check(recordingEngine.value==='rust' && !visible(encodingPresetSelect),'ignore old browser preference');
   choose(advancedFormat,'webm');
-  choose(recordingEngine,'rust');
   check(advancedFormat.value==='mp4'&&advancedFormat.options[2].disabled,'invalid saved format');
   choose(displaySurfaceMode,'monitor');
   const result=chooseDesktopCaptureSource(true);
@@ -118,6 +112,21 @@ async function run() {
   await waitForImage();
   document.querySelector('#desktopSourcePicker [data-grid] button').click();
   check(await result && window.picked===window.expected && window.loads===2,'source id and reload');
+  choose(displaySurfaceMode,'region');
+  const picking=chooseDesktopCaptureSource(true);
+  await waitForImage();
+  document.querySelector('#desktopSourcePicker [data-grid] button').click();
+  for(let i=0;i<80&&!document.querySelector('[data-stage]');i++)await new Promise(r=>setTimeout(r,40));
+  const stage=document.querySelector('[data-stage]');
+  check(stage && stage.querySelector('canvas').width>0,'region preview');
+  const rect=stage.querySelector('canvas').getBoundingClientRect();
+  stage.setPointerCapture=()=>{};stage.hasPointerCapture=()=>true;
+  for(const [kind,pos] of [['pointerdown',0.2],['pointermove',0.7]]){
+    stage.dispatchEvent(new PointerEvent(kind,{clientX:rect.left+rect.width*pos,clientY:rect.top+rect.height*pos,pointerId:1}));
+  }
+  check(!document.querySelector('[data-ok]').disabled,'region drag');
+  document.querySelector('[data-ok]').click();
+  check(await picking && nativeCrop.width>=32 && nativeCrop.x>0,'region selected');
   return 'Offline portrait segmentation, face RGB, suit and background alpha passed. Advanced control matrix and native monitor preview passed';
 }
 app.whenReady().then(async()=>{
@@ -127,8 +136,8 @@ app.whenReady().then(async()=>{
   const bridge=`<script>
     window.expected=${JSON.stringify(id)}; window.loads=0;
     window.desktopRecorderBridge={isDesktop:true,edition:'advanced',version:'test',initialPreferences:{},
-      onRustEvent(){},onNativeProgress(){},onShortcut(){},getRecordingFolder:async()=>'',configureShortcuts:async()=>({}),
-      setRecordingIndicator:async()=>{},savePreferences:async()=>{},listRustSources:async()=>{window.loads++;return [{id:window.expected,name:'Test monitor',thumbnail:${JSON.stringify(thumbnail)}}]},
+      listNativeMics:async()=>['USB test'],onRustEvent(){},onNativeProgress(){},onShortcut(){},getRecordingFolder:async()=>'',configureShortcuts:async()=>({}),
+      setRecordingIndicator:async()=>{},savePreferences:async()=>{},listRustSources:async()=>{window.loads++;return [{id:window.expected,name:'Test monitor',width:${p.width},height:${p.height},thumbnail:${JSON.stringify(thumbnail)}}]},
       selectCaptureSource:async s=>{window.picked=s.id}};
   </script>`;
   const html=fs.readFileSync('index.html','utf8').replace(/<script src="https:[^"]+"><\/script>/g,'').replace('<head>',()=>'<head>'+bridge);

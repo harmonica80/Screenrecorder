@@ -40,7 +40,7 @@ function matchCamera(label, listing) {
   const norm = name => name.replace(/\s*\([a-f\d]{4}:[a-f\d]{4}\)$/i,'').trim().toLowerCase();
   const devices = [...listing.matchAll(/"([^"\r\n]+)"\s+\(video\)/g)].map(m=>m[1]);
   const matches = devices.filter(device=>norm(device)===norm(label));
-  if (matches.length!==1) throw new Error('找不到唯一對應的 Windows 攝影機，請重新選擇裝置或使用相容模式。');
+  if (matches.length!==1) throw new Error('找不到唯一對應的 Windows 攝影機，請重新選擇裝置或選擇不同攝影機。');
   return matches[0];
 }
 async function resolveCamera(ffmpeg, label) {
@@ -49,12 +49,21 @@ async function resolveCamera(ffmpeg, label) {
   return matchCamera(label,result.stderr || '');
 }
 
+function nativeGeometry({maxEdge=4096,crop,source}){
+  if(![4096,2560,1920,1280].includes(maxEdge))throw Error('不支援的解析度。');
+  if(!crop)return {maxEdge};
+  const {x,y,width,height,sourceWidth,sourceHeight}=crop;
+  if(!source.startsWith('monitor:') || ![x,y,width,height,sourceWidth,sourceHeight].every(Number.isSafeInteger) ||
+    x<0 || y<0 || width<32 || height<32 || width%2 || height%2 ||
+    x+width>sourceWidth || y+height>sourceHeight || sourceWidth*sourceHeight>40000000)throw Error('請重新框選螢幕範圍。');
+  return {maxEdge,crop:{x,y,width,height,sourceWidth,sourceHeight}};
+}
 function validateRustOptions(options) {
   if (!['mp4', 'mkv'].includes(options.format)) throw new Error('Rust 原生模式目前支援 MP4／MKV。');
   if (!['auto', 'h264', 'h265'].includes(options.codec || 'auto')) throw new Error('原生影片編碼無效。');
   if (!/^(monitor|window):[1-9]\d*$/.test(options.source || '')) throw new Error('請重新選擇原生錄影來源。');
   return {
-    ...validateScene(options),
+    ...validateScene(options),...nativeGeometry(options),
     source: options.source, format: options.format, codec: options.codec || 'auto',
     quality: ['high', 'small'].includes(options.quality) ? options.quality : 'balanced',
     systemAudio: !!options.systemAudio, microphone: !!options.microphone,
@@ -62,7 +71,7 @@ function validateRustOptions(options) {
   };
 }
 async function listRustSources(binary, kind) {
-  const { stdout } = await exec(binary, ['--sources', kind === 'screen' ? 'screen' : 'window'], { windowsHide:true, timeout:15000, maxBuffer:32*1024*1024 });
+  const { stdout } = await exec(binary, ['--sources', kind === 'screen' ? 'screen' : 'window'], { windowsHide:true, timeout:15000, maxBuffer:64*1024*1024 });
   return JSON.parse(stdout.trim()).sources;
 }
 function createRustRecording(binary, ffmpeg, filePath, options, onEvent = () => {}, spawnProcess = spawn) {

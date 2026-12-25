@@ -333,8 +333,15 @@
         </div>
         <div id="advancedOutputSettings" hidden style="padding:12px;border:1px solid #c7d2fe;border-radius:10px;background:#eef2ff">
           <p style="font-weight:600;margin-bottom:8px">進階版錄影與影片輸出</p>
-          <label style="display:block;margin-bottom:8px">錄影核心 <select id="recordingEngine"><option value="browser">原有相容模式</option><option value="rust">Rust 原生核心（實驗版）</option></select></label>
+          <strong>Rust 原生錄影</strong>
+          <select id="recordingEngine" hidden aria-label="錄影核心"><option value="rust">Rust 原生錄影</option></select>
           <div id="rustEngineSettings" hidden style="margin:8px 0;padding:8px;background:#fff;border-radius:6px">
+            <label style="display:block;margin-bottom:8px">錄影解析度 <select id="nativeMaxEdge">
+              <option value="4096">原始畫質（長邊上限 4096）</option>
+              <option value="2560">高畫質（長邊上限 2560）</option>
+              <option value="1920">標準畫質（長邊上限 1920）</option>
+              <option value="1280">低解析度（長邊上限 1280）</option>
+            </select></label>
             <label>編碼加速 <select id="rustEncoderMode"><option value="auto">自動偵測硬體編碼，無可用裝置時使用 CPU</option><option value="software">CPU 軟體編碼</option></select></label>
             <div style="display:flex;flex-wrap:wrap;gap:10px;margin:10px 0">
               <label>螢幕幀率 <select id="nativeFps">
@@ -349,7 +356,7 @@
               <label hidden id="nativeCustomRow">自訂 <input id="nativeMbps" style="width:60px" type="number" min="1" max="50" step="1" value="20"> Mbps（1～50）</label>
             </div>
             <p id="nativeEstimate" style="font-size:12px;color:#4338ca"></p>
-            <p style="font-size:12px;margin-top:6px">支援螢幕或視窗、即時儲存 MP4／MKV、系統音訊及預設麥克風。請在錄影前拖曳子母畫面並設定姓名牌與浮水印。錄製期間位置固定，不顯示即時預覽。原始背景使用 Windows 原生攝影機。背景特效僅處理攝影機畫面，會增加運算負擔。框選範圍與 WebM 請使用相容模式。音訊暫存每小時每個立體聲來源約需 0.7 GB。</p>
+            <p style="font-size:12px;margin-top:6px">可錄製整個螢幕、視窗或框選範圍，支援系統音訊與指定麥克風。畫面依比例縮小，不放大。請在錄影前拖曳子母畫面並設定姓名牌與浮水印。錄製期間位置固定，不顯示即時預覽。原始背景使用 Windows 原生攝影機。背景特效僅處理攝影機畫面，會增加運算負擔。WebM 可在剪輯區匯出。音訊暫存每小時每個立體聲來源約需 0.7 GB。</p>
           </div>
           <label style="display:block;margin-bottom:8px">錄影方式 <select id="advancedRecordingMode"><option value="direct">即時儲存所選格式（預設）</option><option value="post">先錄 WebM，停止後再轉檔</option></select></label>
           <label>錄影格式 <select id="advancedFormat"><option value="mp4">MP4</option><option value="mkv">MKV</option><option value="webm">WebM（即時錄影保留原編碼）</option></select></label>
@@ -1050,7 +1057,42 @@
     const recordingEngine = document.getElementById('recordingEngine');
     let rustRecording = false;
     let rustPauseBusy = false;
-    let rustSettingsState = null;
+    let rustSettingsState = null, nativeCrop=null, nativeMic, syncNativeMics;
+    function installNativeMics(){
+      const prefs=window.recordingPreferences.storage,key='windowsNativeMic';
+      const panel=document.createElement('div');
+      panel.onclick=e=>e.stopPropagation();
+      panel.style.cssText='max-width:230px;font-size:12px;margin-top:6px';
+      panel.innerHTML='<select aria-label="Windows 麥克風" id="nativeMic" style="width:100%;border:1px solid #cbd5e1;padding:5px;border-radius:6px"><option value="">系統預設麥克風</option></select><button type="button" style="color:#1d4ed8;margin-top:5px">重新整理麥克風</button><div role="status"></div>';
+      micDeviceSelect.after(panel);
+      nativeMic=panel.querySelector('select');
+      const refresh=panel.querySelector('button'),info=panel.querySelector('[role=status]');
+      let loading=false;
+      syncNativeMics=()=>{refresh.disabled=nativeMic.disabled=!!rustSettingsState||loading||!micToggle.checked};
+      function select(names){
+        const saved=prefs.getItem(key)||'';
+        nativeMic.replaceChildren(new Option('系統預設麥克風',''));
+        for(const name of new Set(names)){
+          if(!name)continue;
+          const duplicate=names.indexOf(name)!==names.lastIndexOf(name);
+          const item=new Option(name+(duplicate?'（同名，請用系統預設）':''),name);
+          item.disabled=duplicate;nativeMic.add(item);
+        }
+        if(saved&&!names.includes(saved))nativeMic.add(new Option('已離線 · '+saved,saved));
+        nativeMic.value=saved;
+        info.textContent=saved&&!names.includes(saved)?'請重新選擇麥克風。':'';
+      }
+      nativeMic.onchange=()=>{prefs.setItem(key,nativeMic.value);info.textContent=''};
+      refresh.onclick=async()=>{
+        if(loading||rustSettingsState)return;
+        loading=true;syncNativeMics();
+        try{select(await desktopRecorder.listNativeMics())}
+        catch{info.textContent='無法讀取裝置，請檢查麥克風後重新整理。'}
+        finally{loading=false;syncNativeMics()}
+      };
+      micToggle.addEventListener('change',syncNativeMics);
+      select([]);refresh.onclick();
+    }
     function lockRustSettings(lock) {
       if (lock && !rustSettingsState) {
         rustSettingsState = [...document.querySelectorAll('main > section input, main > section select, .camera-position-btn, #cameraVisibilityBtn')].map(el => [el,el.disabled]);
@@ -1059,6 +1101,7 @@
         for (const [el,disabled] of rustSettingsState) el.disabled = disabled;
         rustSettingsState = null;
       }
+      syncNativeMics?.();
     }
     const nativeRate = document.getElementById('nativeRate');
     const nativeMbps = document.getElementById('nativeMbps');
@@ -1215,77 +1258,37 @@
       const quality = row(advancedQuality), codec = row(advancedCodec);
       const status = byId('advancedCodecHint');
       const capture = row(encodingPresetSelect);
-      const originalNames = [...encodingPresetSelect.options].map(o=>o.textContent);
-      const rates = {auto:5, vp9:3.5, av1:2.5, high:8};
       const region = displaySurfaceMode.querySelector('[value="region"]');
       const webm = advancedFormat.querySelector('[value="webm"]');
-
-
       const hide = (el,off) => el.classList.toggle('mode-hidden',off);
-      let previousNative = false, savedFormat, savedSurface;
+      hide(recordingEngine,true);
+      hide(row(advancedRecordingMode),true);
+      hide(row(advancedAutoConvert),true);
+      hide(capture,true);
+      hide(micDeviceSelect,true);
+      micDeviceSelect.previousElementSibling.textContent='選擇 Windows 錄音裝置';
+      installNativeMics();
       function sync() {
-        const native = recordingEngine.value === 'rust';
-        if (native !== previousNative) {
-          if (native) {
-            savedFormat = advancedFormat.value;
-            savedSurface = displaySurfaceMode.value;
-
-          } else {
-            if (savedFormat === 'webm' && advancedFormat.value === 'mp4') advancedFormat.value='webm';
-            if (savedSurface === 'region' && displaySurfaceMode.value === 'window') displaySurfaceMode.value='region';
-
-          }
-          previousNative = native;
-          if (!native && cameraStream) applyBackgroundEffect();
-        }
-        webm.hidden = webm.disabled = native;
-        region.hidden = region.disabled = native;
-        if (native) {
-          if (advancedFormat.value === 'webm') advancedFormat.value='mp4';
-          if (displaySurfaceMode.value === 'region') displaySurfaceMode.value='window';
-
-        }
-        const format = advancedFormat.value;
-        const web = format === 'webm';
-        const post = !native && !web && advancedRecordingMode.value === 'post';
-        const manual = post && !advancedAutoConvert.checked;
-        const retain = !native && !post && format==='mkv' && advancedCodec.value==='auto';
-        const customRate = native && nativeRate.value!=='auto';
-        const mp4Capture = !native && format==='mp4' && !post && MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus');
-        const exportOnly = web || retain || customRate || manual;
-        byId('rustEngineSettings').hidden=!native;
-        hide(row(advancedRecordingMode), native || web);
-        hide(row(advancedAutoConvert), !post);
-        hide(capture,native);
-        hide(micDeviceSelect,native);
-        micDeviceSelect.previousElementSibling.textContent=native?'使用 Windows 預設麥克風':'加入您的語音旁白解說';
+        recordingEngine.value='rust';
+        advancedRecordingMode.value='direct';
+        webm.hidden=webm.disabled=true;
+        region.hidden=region.disabled=false;
+        if(!['mp4','mkv'].includes(advancedFormat.value))advancedFormat.value='mp4';
+        const customRate=nativeRate.value!=='auto';
+        byId('rustEngineSettings').hidden=false;
         const effect=backgroundEffectSelect.value;
-        hide(row(cameraQualitySelect).parentElement,native && effect==='none');
+        hide(row(cameraQualitySelect).parentElement,effect==='none');
         byId('virtualPhotoRow').hidden=effect!=='image';
         byId('effectInfo').hidden=effect==='none';
         hide(row(segmentationQualitySelect),effect==='none');
         hide(row(cameraBorderWidthSelect),cameraBorderSelect.value==='none');
 
-        advancedCodec.disabled=web;
-        advancedCodec.options[0].textContent=(!native && !post && format==='mkv')?'保留擷取編碼':'自動（H.264）';
-
-        hide(codec,web || manual);
-        hide(quality,exportOnly);
-        quality.firstChild.textContent=post?'轉檔畫質 ':'輸出畫質 ';
-        codec.firstChild.textContent='影片編碼 ';
-        capture.firstChild.textContent=mp4Capture?'擷取位元率':post?'WebM 原始檔編碼與品質':'擷取編碼與品質';
-        [...encodingPresetSelect.options].forEach((o,i)=>{
-          o.textContent=mp4Capture ? (o.value==='auto'?'預設 · ':'')+rates[o.value]+' Mbps' : originalNames[i];
-        });
-        const msg = native ? '即時儲存 '+format.toUpperCase()+'。'+(customRate?'錄影使用指定的位元率。':'') :
-          web ? '直接儲存 WebM，不需轉檔。' :
-          manual ? '只儲存 WebM，稍後可在剪輯區手動轉檔。' :
-          post ? '停止後另外產生 '+format.toUpperCase()+'，並保留 WebM 原始檔。' :
-          retain ? '直接封裝為 MKV，保留擷取畫質。' :
-          '錄製時同步編碼為 '+format.toUpperCase()+'，會增加 CPU 負擔。';
-        status.textContent=msg;
-        if (!isRecording && !isPreparing) encodingStatus.textContent = native ? '' :
-          mp4Capture ? '此處控制壓縮前段的 VP8 擷取品質，成品編碼由上方設定。' : '開始錄影時會顯示實際擷取格式。';
+        advancedCodec.disabled=false;
+        advancedCodec.options[0].textContent='自動（H.264）';
+        hide(codec,false);
+        hide(quality,customRate);
+        status.textContent='即時儲存 '+advancedFormat.value.toUpperCase()+'。'+(customRate?'錄影使用指定的位元率。':'');
+        if(!isRecording && !isPreparing)encodingStatus.textContent='';
         refreshNativeRate();
       }
       for (const el of [recordingEngine,advancedFormat,advancedCodec,advancedRecordingMode,
@@ -1349,7 +1352,7 @@
           if (editorExportBusy) editorStatus.textContent = text;
         });
       }
-      document.getElementById('privacyNotice').innerHTML = '<strong class="text-slate-700">隱私與使用說明：</strong><br>本軟體為 Windows 免安裝錄影工具。螢幕擷取、攝影機合成與音訊混合均在您的電腦上處理；錄影資料持續寫入您選擇的本機資料夾，依版本與設定儲存影片。錄影長度仍受可用磁碟空間與電腦效能影響。<br>' + (isAdvanced ? '進階版可選擇儲存影片為 MP4/MKV/WebM 三種格式，使用 MP4/MKV 在進行後續影片的分割與剪輯時，能大幅降低影片轉檔的時間。<br>' : '') + '本軟體不會將錄影畫面或音訊上傳至伺服器。檢查更新會連線至 GitHub；部分選用功能可能需要下載外部資源。錄製內容的使用授權與相關責任，請由使用者自行確認。';
+      document.getElementById('privacyNotice').innerHTML = '<strong class="text-slate-700">隱私與使用說明：</strong><br>本軟體為 Windows 免安裝錄影工具。螢幕擷取、攝影機合成與音訊混合均在您的電腦上處理；錄影資料持續寫入您選擇的本機資料夾，依版本與設定儲存影片。錄影長度仍受可用磁碟空間與電腦效能影響。<br>' + (isAdvanced ? '進階版原生錄製 MP4／MKV，剪輯後可另存 WebM。<br>' : '') + '本軟體不會將錄影畫面或音訊上傳至伺服器。檢查更新會連線至 GitHub；部分選用功能可能需要下載外部資源。錄製內容的使用授權與相關責任，請由使用者自行確認。';
       document.getElementById('openReleasesBtn').addEventListener('click', () => desktopRecorder.openReleases().catch(error => { document.getElementById('updateCheckStatus').textContent = error.message; }));
       document.getElementById('checkUpdatesBtn').addEventListener('click', async event => {
         const button = event.currentTarget;
@@ -2885,14 +2888,14 @@
     }
 
     document.addEventListener('visibilitychange', () => {
-      if (isRecording && !rustRecording && recordingEngine.value!=='rust') startCompositeScheduler();
+      if (isRecording && !isAdvanced && !rustRecording) startCompositeScheduler();
     });
 
     async function startRustRecording() {
       const mbps=nativeRate.value==='auto' ? null : Number(nativeRate.value==='custom' ? nativeMbps.value : nativeRate.value);
       if (mbps!==null && (!Number.isInteger(mbps)||mbps<1||mbps>50)) throw new Error('位元率請輸入 1～50 的整數。');
       const watermark=nativeWatermark();
-      if (displaySurfaceMode.value === 'region') throw new Error('Rust 原生模式請選擇整個螢幕或應用程式視窗；自訂範圍請使用相容模式。');
+      nativeCrop=null;
       if (advancedFormat.value === 'webm') throw new Error('請選擇 MP4 或 MKV。');
       isPreparing = true;
       if (cameraToggle.checked && !cameraStream) {
@@ -2915,8 +2918,10 @@
       setUIState('preparing');
       rustNotice.hidden = false;
       if (!await chooseDesktopCaptureSource(true)) { const error = new Error('已取消選擇來源'); error.name = 'AbortError'; throw error; }
+      if(displaySurfaceMode.value==='region'&&!nativeCrop)throw Error('請先框選錄影範圍。');
       const nativeFormat = advancedFormat.value;
       const prepared = await desktopRecorder.prepareRecording({
+        crop:nativeCrop,maxEdge:Number(document.getElementById('nativeMaxEdge').value),microphoneName:nativeMic.value,
         engine:'rust',camera,watermark,fps:Number(nativeFps.value),mbps, suggestedName:`${getRecordingBaseName()}.${advancedFormat.value}`,
         format:advancedFormat.value, quality:advancedQuality.value, codec:advancedCodec.value,
         systemAudio:sysAudioToggle.checked, microphone:micToggle.checked,
@@ -2955,7 +2960,7 @@
         desktopWriteQueue = Promise.resolve();
         desktopWriteError = null;
         desktopPendingPath = '';
-        if (isAdvanced && recordingEngine.value === 'rust') { await startRustRecording(); return; }
+        if (isAdvanced) { await startRustRecording(); return; }
         rustNotice.hidden = true;
         recordedChunks = [];
         desktopWriteQueue = Promise.resolve();
@@ -3414,6 +3419,15 @@
             selecting=true;
             refresh.disabled=true;
             try {
+              if(native && displaySurfaceMode.value==='region'){
+                if(!source.thumbnail||!source.width||!source.height)throw Error('請重新整理螢幕預覽。');
+                const image=new Image();
+                image.src=source.thumbnail;
+                await image.decode();
+                const selection=await window.chooseRecordingRegion(image,source);
+                if(!selection){selecting=refresh.disabled=false;return}
+                nativeCrop={...selection,sourceWidth:source.width,sourceHeight:source.height};
+              }
               await desktopRecorder.selectCaptureSource({id:source.id,includeAudio:sysAudioToggle.checked});
               close(true);
             } catch(error) {

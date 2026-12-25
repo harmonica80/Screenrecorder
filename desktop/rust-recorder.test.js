@@ -72,3 +72,14 @@ test('a running engine crash rejects a pending pause and retains an error', asyn
   await assert.rejects(engine.pause(true),/未正常完成/);
   await assert.rejects(engine.finalize(),/未正常完成/);
 });
+
+test('native geometry and microphone survive both validation passes',()=>{
+  const crop={x:40,y:100,width:800,height:500,sourceWidth:1920,sourceHeight:1080};
+  const args={...options,crop,maxEdge:1280,microphone:true,microphoneName:'USB mic'};
+  const actual=validateRustOptions(validateRustOptions(args));
+  assert.deepEqual(actual.crop,crop);
+  assert.equal(actual.microphoneName,'USB mic');
+  assert.equal(actual.maxEdge,1280);
+  for(const bad of [{source:'window:1'},{maxEdge:900},{crop:{...crop,x:-1}},{crop:{...crop,width:1900}},{crop:{...crop,height:31}}])
+    assert.throws(()=>validateRustOptions({...args,...bad}));
+});

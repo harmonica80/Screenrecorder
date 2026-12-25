@@ -1,4 +1,4 @@
-name: Advanced Phase 3 Windows preview
+name: Advanced Windows native preview
 on:
   push:
     branches: [advanced-rust-phase1]
@@ -64,7 +64,7 @@ jobs:
       - name: Verify executable description
         shell: pwsh
         run: |
-          $exe = Get-Item 'release-advanced/Screenrecorder-Pro-Advanced-0.3.0-beta.10-Portable.exe'
+          $exe = Get-Item 'release-advanced/Screenrecorder-Pro-Advanced-0.3.0-beta.11-Portable.exe'
           if ($exe.Length -lt 1MB) { throw "Incomplete executable" }
           Write-Host "EXE $($exe.Name) $($exe.Length) SHA256 $((Get-FileHash $exe.FullName).Hash)"
           $actual = $exe.VersionInfo.FileDescription
@@ -73,6 +73,6 @@ jobs:
           Write-Host "FileDescription verified: $actual"
       - uses: actions/upload-artifact@v4
         with:
-          name: Screenrecorder-Pro-Advanced-0.3.0-beta.10
+          name: Screenrecorder-Pro-Advanced-0.3.0-beta.11
           path: release-advanced/*.exe
           retention-days: 14

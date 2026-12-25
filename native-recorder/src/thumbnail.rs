@@ -77,15 +77,15 @@ pub fn snapshot(monitor: usize) -> Option<serde_json::Value> {
         let result = if GetMonitorInfoW(monitor as Handle, &mut info) != 0 {
             let [x, y, right, bottom] = info.rect;
             let (sw, sh) = (right - x, bottom - y);
-            let scale = (480.0 / sw as f64).min(300.0 / sh as f64).min(1.0);
+            let scale = (960.0 / sw as f64).min(600.0 / sh as f64).min(1.0);
             let (w, h) = (
                 (scale * sw as f64).round() as i32,
                 (scale * sh as f64).round() as i32,
             );
-            let mut preview = serde_json::json!({"primary":info.flags&1!=0,"w":w,"h":h});
+            let mut preview = serde_json::json!({"width":sw,"height":sh,"primary":info.flags&1!=0,"w":w,"h":h});
             let dc = GetDC(null_mut());
             if !dc.is_null() {
-                if w > 0 && h > 0 && w <= 480 && h <= 300 {
+                if w > 0 && h > 0 && w <= 960 && h <= 600 {
                     let mem = CreateCompatibleDC(dc);
                     if !mem.is_null() {
                         let header = BitmapInfo {

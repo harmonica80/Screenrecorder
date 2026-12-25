@@ -181,6 +181,11 @@ function registerRecordingHandlers() {
     await updateSettings({ recordingDirectory: '' });
     return '';
   });
+  if(advancedEdition && process.platform==='win32')ipcMain.handle('capture:microphones',async()=>{
+    const exec=require('node:util').promisify(require('node:child_process').execFile);
+    const {stdout}=await exec(pathForRustBinary(),['--microphones'],{timeout:10000,windowsHide:true});
+    return JSON.parse(stdout).devices;
+  });
   ipcMain.handle('capture:rust-sources', async (_event, kind) => {
     if (!advancedEdition || process.platform !== 'win32') throw new Error('原生核心需要 Windows 進階版。');
     const sources = await listRustSources(pathForRustBinary(), kind);
@@ -189,7 +194,8 @@ function registerRecordingHandlers() {
         const p = source.preview;
         delete source.preview;
         source.name = (p?.primary ? '主螢幕 · ' : '螢幕 · ') + source.name.replace(/^.*?(DISPLAY\d+)/i, '$1');
-        if (p?.bgra && p.w>0 && p.h>0 && p.w<=480 && p.h<=300 && p.bgra.length===p.w*p.h*8) {
+        if (p?.bgra && p.w>0 && p.h>0 && p.w<=960 && p.h<=600 && p.bgra.length===p.w*p.h*8) {
+          source.width=p.width; source.height=p.height;
           const image = nativeImage.createFromBitmap(Buffer.from(p.bgra,'hex'),{width:p.w,height:p.h});
           if (!image.isEmpty()) source.thumbnail=image.toDataURL();
         }
@@ -244,6 +250,7 @@ function registerRecordingHandlers() {
   });
 
   ipcMain.handle('recording:prepare', async (_event, request) => {
+    if(advancedEdition && request?.engine!=='rust')throw Error('Windows 進階版只支援 Rust 原生錄影。');
     if (nativeMedia?.busy) throw new Error('影片處理中，請完成後再錄影。');
     if (activeRecording) throw new Error('上一段影片仍在儲存，請稍候。');
     const options = typeof request === 'string' ? { suggestedName:request } : request || {};

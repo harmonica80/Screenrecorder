@@ -32,6 +32,8 @@ fn default_fps() -> u64 {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Config {
+    crop: Option<Crop>,
+    max_edge: Option<u32>,
     #[serde(default = "default_fps")]
     fps: u64,
     #[serde(default)]
@@ -57,6 +59,34 @@ struct Config {
     #[serde(default)]
     software: bool,
 }
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all="camelCase")]
+struct Crop {
+    x:u32, y:u32, width:u32, height:u32, source_width:u32, source_height:u32,
+}
+impl Crop {
+    fn valid(self, w:u32, h:u32) -> bool {
+        (self.source_width,self.source_height)==(w,h) && self.width>=32 && self.height>=32
+            && self.width%2==0 && self.height%2==0
+            && self.width<=w && self.height<=h && self.x<=w-self.width && self.y<=h-self.height
+    }
+    fn extract(self, pixels:&[u8]) -> Vec<u8> {
+        let stride=self.source_width as usize*4;
+        let offset=self.x as usize*4;
+        let len=self.width as usize*4;
+        let mut out=Vec::with_capacity(len*self.height as usize);
+        for row in pixels.chunks_exact(stride).skip(self.y as usize).take(self.height as usize) {
+            out.extend_from_slice(&row[offset..offset+len]);
+        }
+        out
+    }
+}
+fn dimensions(w:u32,h:u32,limit:u32)->(u32,u32){
+    let longest=w.max(h);
+    if longest<=limit {return (w,h)}
+    let scale=|n:u32| ((n as u64*limit as u64/longest as u64) as u32 & !1).max(2);
+    (scale(w),scale(h))
+}
 fn emit(value: serde_json::Value) {
     println!("{value}");
     let _ = io::stdout().flush();
@@ -81,6 +111,7 @@ struct Pixels {
 }
 #[derive(Clone)]
 struct CaptureFlags {
+    crop:Option<Crop>,
     interval: Duration,
     latest: Arc<Mutex<Option<Pixels>>>,
     clock: Clock,
@@ -118,7 +149,15 @@ impl GraphicsCaptureApiHandler for Capture {
         // Exactly one latest frame is retained; encoder backpressure cannot grow a queue.
         let buffer = frame.buffer()?;
         let mut packed = Vec::new();
-        let bytes = buffer.as_nopadding_buffer(&mut packed).to_vec();
+        let data = buffer.as_nopadding_buffer(&mut packed);
+        let (width,height,bytes)=if let Some(area)=self.flags.crop {
+            if !area.valid(width,height) || data.len()!=width as usize*height as usize*4 {
+                fail(&self.flags.failure,"螢幕尺寸已改變，請重新框選。");
+                control.stop();
+                return Ok(());
+            }
+            (area.width,area.height,area.extract(data))
+        } else {(width,height,data.to_vec())};
         *self.flags.latest.lock().unwrap() = Some(Pixels {
             width,
             height,
@@ -250,7 +289,7 @@ fn audio(
             on_error,
             None,
         )?,
-        format => return Err(format!("音訊格式 {format:?} 尚未支援，請改用相容模式。").into()),
+        format => return Err(format!("音訊格式 {format:?} 尚未支援，請變更 Windows 音訊裝置格式。").into()),
     };
     fs::write(
         path.with_extension("json"),
@@ -386,7 +425,7 @@ impl CameraFeed {
         while latest.lock().unwrap().is_none() {
             if process.0.try_wait()?.is_some() || started.elapsed() > Duration::from_secs(10) {
                 return Err(
-                    "原生攝影機無法啟動，請確認裝置權限、關閉佔用攝影機的程式或改用相容模式。"
+                    "原生攝影機無法啟動，請確認裝置權限、關閉佔用攝影機的程式或重新選擇攝影機。"
                         .into(),
                 );
             }
@@ -444,7 +483,9 @@ fn record(mut config: Config) -> Result<()> {
     let clock: Clock = Arc::new(Mutex::new(Timeline::default()));
     let failure: Failure = Arc::new(Mutex::new(None));
     let latest = Arc::new(Mutex::new(None));
+    if config.crop.is_some() && !config.source.starts_with("monitor:") {return Err("請框選螢幕範圍。".into())}
     let flags = CaptureFlags {
+        crop:config.crop,
         interval: Duration::from_secs_f64(0.8 / fps as f64),
         latest: latest.clone(),
         clock: clock.clone(),
@@ -465,9 +506,10 @@ fn record(mut config: Config) -> Result<()> {
         let device = if config.microphone_name.is_empty() {
             host.default_input_device().ok_or("找不到麥克風")?
         } else {
-            host.input_devices()?
-                .find(|d| d.name().ok().as_deref() == Some(&config.microphone_name))
-                .ok_or("指定的麥克風不存在，請重新選擇或使用預設麥克風。")?
+            let mut matches=host.input_devices()?.filter(|d|d.name().ok().as_deref()==Some(&config.microphone_name));
+            let input=matches.next().ok_or("指定的麥克風不存在，請重新選擇或使用預設麥克風。")?;
+            if matches.next().is_some(){return Err("有同名麥克風，請在 Windows 指定預設輸入裝置後選擇系統預設。".into())}
+            input
         };
         audio_streams.push(audio(
             device,
@@ -500,8 +542,9 @@ fn record(mut config: Config) -> Result<()> {
         if let Some(p) = latest.lock().unwrap().clone() {
             break p;
         }
+        if let Some(message)=failure.lock().unwrap().clone(){return Err(message.into())}
         if capture.is_finished() || start_wait.elapsed() > Duration::from_secs(10) {
-            return Err("無法取得畫面，請確認視窗未最小化或改用相容模式。".into());
+            return Err("無法取得畫面，請確認視窗未最小化，或重新選擇螢幕。".into());
         }
         thread::sleep(Duration::from_millis(10));
     };
@@ -510,7 +553,10 @@ fn record(mut config: Config) -> Result<()> {
     if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 40_000_000 {
         return Err("畫面尺寸不支援".into());
     }
-    let selected_encoder = encoder(&config, width, height);
+    let limit=config.max_edge.unwrap_or(4096);
+    if ![1280,1920,2560,4096].contains(&limit){return Err("不支援的解析度".into())}
+    let (out_w,out_h)=dimensions(width,height,limit);
+    let selected_encoder = encoder(&config, out_w, out_h);
     let mut watermark = config
         .watermark
         .take()
@@ -581,6 +627,9 @@ fn record(mut config: Config) -> Result<()> {
         "-c:v",
         &selected_encoder,
     ]);
+    if (out_w,out_h)!=(width,height) {
+        cmd.args(["-vf",&format!("scale={out_w}:{out_h}:flags=bicubic,setsar=1")]);
+    }
     let quality = match config.quality.as_str() {
         "high" => 18,
         "small" => 28,
@@ -694,7 +743,7 @@ fn record(mut config: Config) -> Result<()> {
                 count += 1;
                 if count == 1 {
                     emit(
-                        json!({"event":"ready","encoder":selected_encoder,"width":width,"height":height,"fps":fps,"mbps":mbps,"camera":camera.is_some(),"watermark":watermark.is_some()}),
+                        json!({"event":"ready","encoder":selected_encoder,"width":out_w,"height":out_h,"fps":fps,"mbps":mbps,"camera":camera.is_some(),"watermark":watermark.is_some()}),
                     );
                 }
                 if count % fps == 0 {
@@ -835,6 +884,11 @@ fn record(mut config: Config) -> Result<()> {
 }
 pub fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
+    if args.get(1).map(String::as_str)==Some("--microphones") {
+        let devices:Vec<_>=cpal::default_host().input_devices()?.filter_map(|d|d.name().ok()).collect();
+        emit(json!({"devices":devices}));
+        return Ok(());
+    }
     if args.get(1).map(String::as_str) == Some("--sources") {
         return sources(args.get(2).map(String::as_str).unwrap_or("screen"));
     }
@@ -850,4 +904,25 @@ pub fn run() -> Result<()> {
     let output = config.output.clone();
     record(config)
         .map_err(|error| format!("{error}\n復原資料位於影片旁：{}", output.display()).into())
+}
+
+#[cfg(test)]
+mod geometry_tests {
+    use super::*;
+    #[test]
+    fn fit_preserves_aspect_and_never_enlarges(){
+        assert_eq!(dimensions(3840,2160,1920),(1920,1080));
+        assert_eq!(dimensions(2160,3840,1280),(720,1280));
+        assert_eq!(dimensions(5120,2880,4096),(4096,2304));
+        assert_eq!(dimensions(480,320,1280),(480,320));
+    }
+    #[test]
+    fn only_selected_pixels_reach_compositor(){
+        let area=Crop{x:8,y:5,width:32,height:32,source_width:40,source_height:40};
+        assert!(area.valid(40,40));
+        assert!(!area.valid(41,40));
+        let mut input=vec![255u8;40*40*4];
+        for row in 5..37 {input[(row*40+8)*4..(row+1)*40*4].fill(7)}
+        assert_eq!(area.extract(&input),vec![7u8;32*32*4]);
+    }
 }

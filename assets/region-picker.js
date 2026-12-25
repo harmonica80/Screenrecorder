@@ -1,4 +1,4 @@
-window.chooseRecordingRegion = video => new Promise(resolve => {
+window.chooseRecordingRegion = (video,source=null) => new Promise(resolve => {
   const overlay = document.createElement('div');
   overlay.style.cssText = 'position:fixed;inset:0;z-index:10001;background:#0f172aee;display:flex;align-items:center;justify-content:center;padding:20px';
   overlay.innerHTML = '<div style="background:white;padding:20px;border-radius:16px;max-width:1000px;width:100%;max-height:95vh;overflow:auto"><h2 style="font-size:20px;font-weight:bold">拖曳選擇錄影範圍</h2><p>在螢幕預覽上拖曳框選，確認後只錄製選取區域。</p><div data-stage style="position:relative;margin:12px auto;line-height:0;max-width:100%;touch-action:none;cursor:crosshair"><canvas style="width:100%;height:auto;max-height:65vh;object-fit:contain"></canvas><div data-box style="position:absolute;border:2px solid #ef4444;background:#ef444433;pointer-events:none;display:none"></div></div><p data-size role="status">尚未選取範圍</p><div style="display:flex;gap:12px;margin-top:12px"><button data-ok disabled style="padding:10px 16px;border:1px solid #cbd5e1;border-radius:8px">使用此範圍</button><button data-cancel style="padding:10px 16px;border:1px solid #cbd5e1;border-radius:8px">取消</button></div></div>';
@@ -6,12 +6,13 @@ window.chooseRecordingRegion = video => new Promise(resolve => {
   const stage = overlay.querySelector('[data-stage]');
   const box = overlay.querySelector('[data-box]');
   const ok = overlay.querySelector('[data-ok]');
-  canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+  canvas.width = source?.width || video.videoWidth; canvas.height = source?.height || video.videoHeight;
+  if(source)overlay.querySelector("p").textContent="請在螢幕快照上拖曳框選。尺寸以螢幕原始像素顯示，輸出時依解析度設定等比例縮小。";
   stage.style.width = `${Math.min(940, innerWidth - 80, (innerHeight * .65) * canvas.width / canvas.height)}px`;
   let origin, selection;
-  const paint = () => { if (video.readyState >= 2) canvas.getContext('2d').drawImage(video, 0, 0); };
+  const paint = () => { if (source || video.readyState >= 2) canvas.getContext('2d').drawImage(video, 0, 0,canvas.width,canvas.height); };
   paint();
-  const timer = setInterval(paint, 250);
+  const timer = source ? null : setInterval(paint, 250);
   const point = event => {
     const rect = canvas.getBoundingClientRect();
     return { x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)), y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)) };
