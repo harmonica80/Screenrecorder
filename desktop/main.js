@@ -313,9 +313,10 @@ function registerRecordingHandlers() {
     }
     const name = safeSuggestedName(options.suggestedName, format);
     let created;
-    const confirmFolder=folder=>require('./mac-preflight').confirmPlan(pathForRustBinary(),rustOptions,folder,opts=>dialog.showMessageBox(mainWindow,opts));
+    let storage;
+    const inspectFolder=folder=>require('./mac-preflight').recordingPlan(pathForRustBinary(),rustOptions,folder);
     if (saveSettings.recordingDirectory) {
-      if(macAdvanced && !await confirmFolder(saveSettings.recordingDirectory))return {canceled:true};
+      if(macAdvanced)storage=await inspectFolder(saveSettings.recordingDirectory);
       try { created = await createUniqueRecording(saveSettings.recordingDirectory, name, format); }
       catch (error) { throw new Error('預設儲存資料夾無法寫入，請重新選擇資料夾：' + error.message); }
     } else {
@@ -326,7 +327,7 @@ function registerRecordingHandlers() {
       });
       if (result.canceled || !result.filePath) return {canceled:true};
       const filePath = result.filePath.toLowerCase().endsWith(`.${format}`) ? result.filePath : `${result.filePath}.${format}`;
-      if(macAdvanced && !await confirmFolder(path.dirname(filePath)))return {canceled:true};
+      if(macAdvanced)storage=await inspectFolder(path.dirname(filePath));
       created = {filePath,handle:await fs.open(filePath,'w')};
     }
     activeRecording = {...created,bytesWritten:0,format,rustOptions};
@@ -337,7 +338,7 @@ function registerRecordingHandlers() {
       activeRecording.handle = null;
       activeRecording.live = createLiveRecording(pathForNativeBinary(),created.filePath,{format,quality:options.quality,codec:options.codec});
     }
-    return {canceled:false,filePath:created.filePath};
+    return {canceled:false,filePath:created.filePath,storage};
   });
 
   ipcMain.handle('recording:append', async (_event, arrayBuffer) => {

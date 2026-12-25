@@ -72,6 +72,7 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
     var stampSecond = -1
     var storageChecks=0
     var freeGB:Double?
+    var remainingSeconds:Int?
     lazy var stampDate:DateFormatter={
         let f=DateFormatter()
         f.locale=Locale(identifier:"en_US_POSIX")
@@ -135,6 +136,10 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
         let bytes=(attrsMovie?[.size] as? NSNumber)?.int64Value ?? 0
         let duration=clock==nil ? 0:tick(clock,now(),3)
         let reserve=Int64(536870912)+bytes+Int64(duration*24000)
+        let tracks=(o.systemAudio ? 1 : 0)+(o.microphone ? 1 : 0)
+        let video=max(Double(rate)*125000.0,duration>=5 ? Double(bytes)/duration : 0.0)
+        let working=2.0*video+Double(tracks)*192000.0+(tracks>0 ? 20000.0 : 0.0)
+        remainingSeconds=max(0,Int(Double(available-reserve)/(working*1.1)))
         if available<reserve {
             if clock==nil {fail("磁碟可用空間不足，請更換錄影資料夾。")}
             send("warning",["message":"剩餘磁碟空間不足，正在提前結束錄影以保留封裝空間。"])
@@ -312,6 +317,7 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
                     if self.stopping {return}
                     var progress:[String:Any]=["seconds":tick(self.clock,now(),3)]
                     if let gb=self.freeGB {progress["freeGB"]=gb}
+                    if let remaining=self.remainingSeconds {progress["remainingSeconds"]=remaining}
                     send("progress",progress)
                 }
             }

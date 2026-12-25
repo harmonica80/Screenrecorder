@@ -1283,6 +1283,47 @@
     rustNotice.hidden = true;
     rustNotice.style.cssText = 'position:absolute;inset:0;z-index:5;align-content:center;text-align:center;padding:24px;background:#0f172a;color:#e2e8f0';
     rustNotice.textContent = 'Rust 原生核心直接擷取畫面；停止錄影後可在此播放。';
+    const storageInfo=document.createElement('div');
+    storageInfo.style.cssText='position:absolute;top:12px;left:12px;max-width:calc(100% - 24px);text-align:left;font-size:13px;line-height:1.55;font-variant-numeric:tabular-nums';
+    storageInfo.innerHTML='<section id="spaceCard" style="background:#1e293bf5;border:1px solid #475569;padding:10px 14px;border-radius:12px;box-shadow:0 4px 18px #0003">'+
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:16px"><strong style="color:#bae6fd">錄影容量</strong><button type="button" id="hideSpace" aria-label="關閉容量資訊" title="關閉容量資訊" style="font-size:20px;line-height:24px;width:28px">×</button></div>'+
+      '<div id="spaceSummary" style="font-size:15px;font-weight:600"></div><div id="spaceSize"></div><div id="spaceRate"></div>'+
+      '<div id="spaceFolder" style="color:#cbd5e1;max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div></section>'+
+      '<button type="button" id="showSpace" style="border:1px solid #64748b;background:#1e293b;padding:5px 11px;border-radius:16px">顯示容量</button>';
+    storageInfo.hidden=true;
+    let storageStopped=false,storageMessage='',spaceLow=false;
+    rustNotice.append(storageInfo);
+    const spaceEl=id=>storageInfo.querySelector('#'+id);
+    const spacePrefs=window.recordingPreferences.storage;
+    function showSpaceCard(open,save=true){
+      spaceEl('spaceCard').hidden=!open;
+      spaceEl('showSpace').hidden=open;
+      if(save)spacePrefs.setItem('showMacSpace',String(open));
+    }
+    spaceEl('hideSpace').onclick=()=>showSpaceCard(false);
+    spaceEl('showSpace').onclick=()=>showSpaceCard(true);
+    function renderSpace(p,initial=false){
+      if(!p)return;
+      if(initial){
+        storageInfo.hidden=false;
+        showSpaceCard(spacePrefs.getItem('showMacSpace')!=='false',false);
+        spaceLow=false;
+        spaceEl('spaceSize').textContent='原始 '+p.originalWidth+' × '+p.originalHeight+(p.cropped?' · 框選 '+p.areaWidth+' × '+p.areaHeight:'')+' → 輸出 '+p.width+' × '+p.height+' · '+p.fps+' fps';
+        spaceEl('spaceFolder').textContent=spaceEl('spaceFolder').title=p.folder;
+        spaceEl('spaceRate').textContent=p.rate+' Mbps 估算 · '+p.minute+' MB／分鐘 · '+p.hour+' GB／小時';
+        spaceEl('spaceRate').title='已預留音訊暫存與封裝空間。實際時間依畫面、音訊格式及編碼器而異。';
+      }
+      const hours=Math.floor(p.seconds/3600),minutes=Math.floor(p.seconds/60)%60;
+      const duration=p.seconds<60?'不到 1 分鐘':(hours?hours+' 小時 ':'')+minutes+' 分鐘';
+      storageStopped=p.critical===true;
+      const low=p.unavailable||p.seconds<300;
+      storageMessage=p.unavailable?'無法監測磁碟空間':storageStopped?'空間不足，正在提前結束並儲存影片。':'可用 '+p.freeGB+' GB · 估計還可錄 '+duration;
+      spaceEl('spaceSummary').textContent=storageMessage;
+      spaceEl('showSpace').textContent=low?storageMessage:'顯示容量';
+      spaceEl('showSpace').style.color=spaceEl('spaceSummary').style.color=low?'#fbbf24':'#f8fafc';
+      if((low&&!spaceLow)||storageStopped)updateDesktopSaveStatus(storageMessage,true);
+      spaceLow=low;
+    }
     previewContainer.appendChild(rustNotice);
     function installAdvancedControls() {
       const byId = id => document.getElementById(id);
@@ -1411,7 +1452,9 @@
         }else sendEffectFrame();
       }
       if (event.event === 'progress' && rustRecording) {
-        encodingStatus.textContent = nativeSummary + ' · 已錄製 ' + Math.floor(event.seconds) + ' 秒' + (isMacAdvanced && event.freeGB!=null?' · 剩餘 '+event.freeGB+' GB':'');
+        encodingStatus.textContent=nativeSummary+' · 已錄製 '+Math.floor(event.seconds)+' 秒';
+        if(isMacAdvanced && event.freeGB!=null && event.remainingSeconds!=null)
+          renderSpace({freeGB:event.freeGB.toFixed(2),seconds:event.remainingSeconds});
       }
       if (event.event === 'warning') { updateDesktopSaveStatus(event.message, true); alert(event.message); }
       if (event.event === 'finalizing' && rustRecording && isRecording) stopRecording();
@@ -3020,6 +3063,7 @@
       const mbps=nativeRate.value==='auto' ? null : Number(nativeRate.value==='custom' ? nativeMbps.value : nativeRate.value);
       if (mbps!==null && (!Number.isInteger(mbps)||mbps<1||mbps>50)) throw new Error('位元率請輸入 1～50 的整數。');
       const watermark=nativeWatermark();
+      storageInfo.hidden=true;
       macCrop=null;
       if (!isMacAdvanced && displaySurfaceMode.value === 'region') throw new Error('Rust 原生模式請選擇整個螢幕或應用程式視窗；自訂範圍請使用相容模式。');
       if (advancedFormat.value === 'webm') throw new Error('請選擇 MP4 或 MKV。');
@@ -3055,6 +3099,7 @@
       });
       if (prepared.canceled) { const error = new Error('已取消儲存'); error.name = 'AbortError'; throw error; }
       desktopPendingPath = prepared.filePath;
+      if(isMacAdvanced)renderSpace(prepared.storage,true);
       if (countdownToggle.checked && !await runCountdown()) return;
       const engine = await desktopRecorder.startRustRecording();
       rustRecording = true;

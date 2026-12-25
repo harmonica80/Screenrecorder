@@ -43,6 +43,16 @@ const assert=require('node:assert/strict');
       const check=(ok,msg)=>{if(!ok)throw Error(msg)};
       if (navigator.platform.startsWith('Mac')) {
         check(isMacAdvanced && recordingEngine.value==='rust' && recordingEngine.options.length===1,'Mac capture engine');
+        const info={folder:'/Movies',rate:4,minute:'31.2',hour:'1.87',freeGB:'70.85',seconds:45360,cropped:true,originalWidth:3840,originalHeight:2160,areaWidth:2560,areaHeight:1440,width:1920,height:1080,fps:30};
+        renderSpace(info,true);
+        check(spaceEl('spaceSize').textContent.includes('框選 2560') && spaceEl('spaceSummary').textContent.includes('12 小時 36 分鐘'),'Mac storage and crop');
+        spaceEl('hideSpace').click();
+        renderSpace(info,true);
+        check(spaceEl('spaceCard').hidden&&!spaceEl('showSpace').hidden,'remember collapsed space');
+        renderSpace({...info,seconds:90});
+        check(spaceEl('spaceCard').hidden && spaceEl('showSpace').textContent.includes('1 分鐘'),'Mac low space warning');
+        spaceEl('showSpace').click();
+        check(!spaceEl('spaceCard').hidden && spaceEl('showSpace').hidden,'Mac reopen capacity');
         const hint=document.getElementById('nativeEstimate');
         for(const [value,rate] of [['small',2],['high',8],['balanced',4]]){
           advancedQuality.value=value;advancedQuality.dispatchEvent(new Event('change'));

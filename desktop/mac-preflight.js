@@ -32,22 +32,11 @@ function estimate(rate,options,free){
   const seconds=Math.max(0,Math.floor((free-536870912)/(working*1.1)));
   return {minute:(final*60/1e6).toFixed(1),hour:(final*3600/1e9).toFixed(2),seconds};
 }
-async function confirmPlan(binary,options,folder,show){
+async function recordingPlan(binary,options,folder){
   const [p,disk]=await Promise.all([query(binary,'--inspect',options),statfs(folder)]);
   const free=disk.bavail*disk.bsize;
   const {minute,hour,seconds}=estimate(p.rate,options,free);
   if(!Number.isFinite(seconds)||seconds<1)throw Error('可用磁碟空間不足，請更換錄影資料夾。');
-  const duration=seconds<60?'不到 1 分鐘':Math.floor(seconds/3600)+' 小時 '+Math.floor(seconds/60)%60+' 分鐘';
-  const detail=[
-    '原始畫面 '+p.originalWidth+' × '+p.originalHeight,
-    ...(options.crop?['框選範圍 '+p.areaWidth+' × '+p.areaHeight]:[]),
-    '預計輸出 '+p.width+' × '+p.height+'　'+options.fps+' fps',
-    '以 '+p.rate+' Mbps 估算，約 '+minute+' MB／分鐘、'+hour+' GB／小時。',
-    '儲存位置 '+folder,
-    '可用 '+(free/1e9).toFixed(2)+' GB，估計可錄 '+duration+'。',
-    '已預留影音暫存與封裝空間。實際時間依畫面及磁碟使用情形而定。'
-  ].join('\n');
-  const result=await show({type:seconds<300?'warning':'info',message:'確認錄影設定',detail,buttons:['繼續錄影','返回設定'],defaultId:0,cancelId:1});
-  return result.response===0;
+  return {...p,minute,hour,seconds,folder,freeGB:(free/1e9).toFixed(2),warn:seconds<300,cropped:!!options.crop,fps:options.fps};
 }
-module.exports={query,estimate,confirmPlan};
+module.exports={query,estimate,recordingPlan};
