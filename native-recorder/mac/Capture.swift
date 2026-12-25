@@ -4,6 +4,7 @@ import AVFoundation
 import ScreenCaptureKit
 import VideoToolbox
 import CoreImage
+import Metal
 
 func now() -> Double { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
 func send(_ event:String,_ data:[String:Any] = [:]) {
@@ -17,7 +18,25 @@ func fail(_ message:String) -> Never { send("error",["message":message]);exit(1)
 struct Camera:Decodable {
     let x,y,width,aspect:Double
 }
+struct Crop:Decodable {
+    let x,y,width,height:Double
+    func rect(_ size:CGSize)->CGRect {
+        CGRect(x:x*size.width,y:y*size.height,width:width*size.width,height:height*size.height)
+            .intersection(CGRect(origin:.zero,size:size))
+    }
+}
+struct Stamp:Decodable {
+    struct Texture:Decodable {let w,h:Int;let hex:String}
+    let texture:Texture
+    let clock:Bool
+    let width,mx,my:Double
+    let position:String
+}
 struct Options:Decodable {
+    let crop:Crop?
+    let maxEdge:Int?
+    let requireHardware:Bool?
+    let watermark:Stamp?
     let camera:Camera?
     let source,output,ffmpeg,format,codec,quality:String
     let fps:Int
@@ -44,7 +63,83 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
     var packetWidth=0,packetHeight=0
     var cameraTime=0.0
     var cameraLost=false
-    lazy var context=CIContext(options:[.cacheIntermediates:false])
+    var needsRender=true
+    var renderedSecond = -1
+    var hasLayers:Bool {o.camera != nil || o.watermark != nil}
+    var stampAtlas:CIImage?
+    var stampImage:CIImage?
+    var stampSecond = -1
+    var storageChecks=0
+    var freeGB:Double?
+    lazy var stampDate:DateFormatter={
+        let f=DateFormatter()
+        f.locale=Locale(identifier:"en_US_POSIX")
+        f.dateFormat="yyyy-MM-dd HH:mm:ss"
+        return f
+    }()
+    lazy var context:CIContext={
+        let opts:[CIContextOption:Any]=[.cacheIntermediates:false]
+        if let device=MTLCreateSystemDefaultDevice(){return CIContext(mtlDevice:device,options:opts)}
+        return CIContext(options:opts)
+    }()
+    func prepareStamp(_ s:Stamp){
+        let tex=s.texture
+        guard tex.w>0,tex.h>0,tex.w<=4096,tex.h<=2048,tex.w*tex.h<=2097152,tex.hex.utf8.count==tex.w*tex.h*8 else {fail("浮水印大小不正確。")}
+        var data=Data(capacity:tex.w*tex.h*4)
+        var high:UInt8?
+        for code in tex.hex.utf8 {
+            let digit:UInt8
+            switch code {
+            case 48...57: digit=code-48
+            case 97...102: digit=code-87
+            case 65...70: digit=code-55
+            default: fail("浮水印資料不正確。")
+            }
+            if let a=high {data.append(a*16+digit);high=nil} else {high=digit}
+        }
+        stampAtlas=CIImage(bitmapData:data,bytesPerRow:tex.w*4,size:CGSize(width:tex.w,height:tex.h),format:.RGBA8,colorSpace:rgb).premultiplyingAlpha()
+    }
+    func watermarkLayer(_ s:Stamp)->CIImage {
+        let date=Date(),second=Int(date.timeIntervalSince1970)
+        if let cached=stampImage,!s.clock || stampSecond==second {return cached}
+        var layer=stampAtlas!
+        if s.clock {
+            let atlas=layer
+            let bounds=CGRect(x:0,y:0,width:608,height:72)
+            layer=CIImage(color:.clear).cropped(to:bounds)
+            let digits=Array("0123456789-: ")
+            for (i,c) in stampDate.string(from:date).enumerated(){
+                guard let j=digits.firstIndex(of:c),c != " " else {continue}
+                let tile=atlas.cropped(to:CGRect(x:j*32,y:0,width:32,height:72))
+                    .transformed(by:CGAffineTransform(translationX:CGFloat((i-j)*32),y:0))
+                layer=tile.composited(over:layer)
+            }
+        }
+        let w=CGFloat(width),h=CGFloat(height)
+        let scale=min(w*s.width/layer.extent.width,h/layer.extent.height)
+        let dx=w-layer.extent.width*scale,dy=h-layer.extent.height*scale
+        let x=s.position.contains("left") ? w*s.mx : s.position.contains("right") ? dx-w*s.mx : dx/2
+        let y=s.position.hasPrefix("top") ? dy-h*s.my : s.position.hasPrefix("bottom") ? h*s.my : dy/2
+        let placed=layer.transformed(by:CGAffineTransform(scaleX:scale,y:scale))
+          .transformed(by:CGAffineTransform(translationX:min(dx,max(0,x)).rounded(),y:min(dy,max(0,y)).rounded()))
+        stampImage=placed;stampSecond=second
+        return placed
+    }
+    func checkStorage(){
+        guard let attrs=try? FileManager.default.attributesOfFileSystem(forPath:dir.path),
+              let available=(attrs[.systemFreeSize] as? NSNumber)?.int64Value else {return}
+        freeGB=Double(available/100000000)/10
+        // The final remux needs a second copy of the video plus AAC and a reserve.
+        let attrsMovie=try? FileManager.default.attributesOfItem(atPath:base+".mov")
+        let bytes=(attrsMovie?[.size] as? NSNumber)?.int64Value ?? 0
+        let duration=clock==nil ? 0:tick(clock,now(),3)
+        let reserve=Int64(536870912)+bytes+Int64(duration*24000)
+        if available<reserve {
+            if clock==nil {fail("磁碟可用空間不足，請更換錄影資料夾。")}
+            send("warning",["message":"剩餘磁碟空間不足，正在提前結束錄影以保留封裝空間。"])
+            stop()
+        }
+    }
     let rgb=CGColorSpace(name:CGColorSpace.sRGB)!
     func configureCamera(_ c:Camera){
         let w=min(Double(width)*c.width,Double(height)*c.aspect)
@@ -62,14 +157,17 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
         overlay=raw.premultiplyingAlpha()
             .transformed(by:CGAffineTransform(scaleX:cameraRect.width/CGFloat(packetWidth),y:cameraRect.height/CGFloat(packetHeight)))
             .transformed(by:CGAffineTransform(translationX:cameraRect.minX,y:cameraRect.minY))
+        needsRender=true
         cameraTime=now()
         cameraLost=false
     }
     func composite(_ image:CVPixelBuffer)->CVPixelBuffer {
-        guard let overlay=overlay,let pool=pixels.pixelBufferPool else {fail("攝影機合成未就緒。")}
+        guard let pool=pixels.pixelBufferPool else {fail("攝影機合成未就緒。")}
         var target:CVPixelBuffer?
         guard CVPixelBufferPoolCreatePixelBuffer(nil,pool,&target)==kCVReturnSuccess,let target=target else {fail("攝影機合成緩衝區不足。")}
-        let frame=overlay.composited(over:CIImage(cvPixelBuffer:image))
+        var frame=CIImage(cvPixelBuffer:image)
+        if let overlay=overlay {frame=overlay.composited(over:frame)}
+        if let s=o.watermark {frame=watermarkLayer(s).composited(over:frame)}
         context.render(frame,to:target,bounds:CGRect(x:0,y:0,width:width,height:height),colorSpace:rgb)
         return target
     }
@@ -79,13 +177,15 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
         let t=DispatchSource.makeTimerSource(queue:q)
         t.schedule(deadline:.now(),repeating:.nanoseconds(1_000_000_000/o.fps),leeway:.milliseconds(1))
         t.setEventHandler { [weak self] in
-            guard let self, !self.stopping,let image=self.screen,self.overlay != nil else {return}
+            guard let self, !self.stopping,let image=self.screen,(self.o.camera==nil || self.overlay != nil) else {return}
             let time=now()
-            if time-self.cameraTime>3 && !self.cameraLost && self.clock != nil && tick(self.clock,time,0)>=0 {
+            if self.o.camera != nil && time-self.cameraTime>3 && !self.cameraLost && self.clock != nil && tick(self.clock,time,0)>=0 {
                 self.cameraLost=true
                 send("warning",["message":"攝影機畫面暫停更新，請確認攝影機連線及背景特效。"])
             }
-            self.video(image,time)
+            let second=Int(Date().timeIntervalSince1970)
+            guard self.needsRender || (self.o.watermark?.clock==true && second != self.renderedSecond) else {return}
+            autoreleasepool {self.video(image,time)}
         }
         cameraTimer=t;t.resume()
     }
@@ -118,15 +218,18 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
         super.init()
     }
     func setup(_ w:Int,_ h:Int) throws {
-        let scale=min(1.0,4096.0/Double(max(w,h)))
+        let scale=min(1.0,Double(o.maxEdge ?? 4096)/Double(max(w,h)))
         width=max(2,Int(Double(w)*scale)/2*2)
         height=max(2,Int(Double(h)*scale)/2*2)
         rate=o.mbps ?? (o.quality=="high" ? 8 : o.quality=="small" ? 2 : 4)
         try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+        checkStorage()
+        if let s=o.watermark {prepareStamp(s)}
         writer=try AVAssetWriter(outputURL:URL(fileURLWithPath:base+".mov"),fileType:.mov)
         let codec:AVVideoCodecType=o.codec=="h265" ? .hevc : .h264
         let settings:[String:Any]=[AVVideoCodecKey:codec,AVVideoWidthKey:width,AVVideoHeightKey:height,
-            AVVideoEncoderSpecificationKey:[kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String:true],
+            AVVideoEncoderSpecificationKey:[kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String:true,
+                kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder as String:o.requireHardware ?? false],
             AVVideoCompressionPropertiesKey:[AVVideoAverageBitRateKey:rate*1000000,AVVideoExpectedSourceFrameRateKey:o.fps,
             AVVideoMaxKeyFrameIntervalDurationKey:2,AVVideoAllowFrameReorderingKey:false]]
         input=AVAssetWriterInput(mediaType:.video,outputSettings:settings)
@@ -134,8 +237,8 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
         let attrs:[String:Any]=[kCVPixelBufferPixelFormatTypeKey as String:kCVPixelFormatType_32BGRA,
             kCVPixelBufferWidthKey as String:width,kCVPixelBufferHeightKey as String:height,
             kCVPixelBufferIOSurfacePropertiesKey as String:[String:Any]()]
-        pixels=AVAssetWriterInputPixelBufferAdaptor(assetWriterInput:input,sourcePixelBufferAttributes:o.camera==nil ? nil : attrs)
-        guard writer.canAdd(input) else {fail("此 Mac 無法使用所選編碼，請改用 H.264 或相容模式。")}
+        pixels=AVAssetWriterInputPixelBufferAdaptor(assetWriterInput:input,sourcePixelBufferAttributes:hasLayers ? attrs : nil)
+        guard writer.canAdd(input) else {fail("此 Mac 無法使用所選編碼，請改用 H.264 或自動編碼。")}
         writer.add(input)
         guard writer.startWriting() else {fail(writer.error?.localizedDescription ?? "無法初始化影像編碼。")}
         writer.startSession(atSourceTime:.zero)
@@ -150,12 +253,15 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
             filter=SCContentFilter(desktopIndependentWindow:w)
         } else {fail("選擇的螢幕或視窗已不存在，請重新選擇。")}
         let factor=CGFloat(filter.pointPixelScale)
-        try setup(Int(filter.contentRect.width*factor),Int(filter.contentRect.height*factor))
         let cfg=SCStreamConfiguration()
+        let area=o.crop?.rect(filter.contentRect.size) ?? CGRect(origin:.zero,size:filter.contentRect.size)
+        guard area.width*factor>=16,area.height*factor>=16 else {fail("錄影範圍太小，請重新框選。")}
+        if o.crop != nil {cfg.sourceRect=area}
+        try setup(Int(area.width*factor),Int(area.height*factor))
         cfg.width=width;cfg.height=height;cfg.showsCursor=true
         cfg.pixelFormat=kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         cfg.minimumFrameInterval=CMTime(value:1,timescale:Int32(o.fps))
-        cfg.queueDepth=5
+        cfg.queueDepth=width*height>4000000 ? 3 : 4
         cfg.capturesAudio=o.systemAudio;cfg.sampleRate=48000;cfg.channelCount=2
         let sc=SCStream(filter:filter,configuration:cfg,delegate:self)
         stream=sc
@@ -178,12 +284,19 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
         }
         try await sc.startCapture()
         q.async {
-            if self.o.camera != nil {self.scheduleCamera()}
+            if self.hasLayers {self.scheduleCamera()}
             let t=DispatchSource.makeTimerSource(queue:self.q)
             t.schedule(deadline:.now()+1,repeating:1)
             t.setEventHandler {
                 if self.stopping {return}
-                if self.clock != nil {send("progress",["seconds":tick(self.clock,now(),3)])}
+                if self.clock != nil {
+                    self.storageChecks+=1
+                    if self.storageChecks%5==0 {self.checkStorage()}
+                    if self.stopping {return}
+                    var progress:[String:Any]=["seconds":tick(self.clock,now(),3)]
+                    if let gb=self.freeGB {progress["freeGB"]=gb}
+                    send("progress",progress)
+                }
             }
             self.timer=t;t.resume()
             self.q.asyncAfter(deadline:.now()+12){if self.clock==nil && self.o.camera != nil && self.overlay==nil {fail("尚未收到攝影機畫面，請確認預覽與相機權限。")}
@@ -200,7 +313,7 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
         guard type == .screen,let image=b.imageBuffer,t.isFinite else {return}
         if let info=CMSampleBufferGetSampleAttachmentsArray(b,createIfNecessary:false) as? [[SCStreamFrameInfo:Any]],
            let status=info.first?[.status] as? Int,status != SCFrameStatus.complete.rawValue {return}
-        if o.camera != nil {screen=image;return}
+        if hasLayers {screen=image;needsRender=true;return}
         video(image,t)
     }
     func video(_ image:CVPixelBuffer,_ t:Double){
@@ -213,12 +326,12 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
         if writer.status == .failed {fail(writer.error?.localizedDescription ?? "影像編碼失敗。")}
         guard pts>lastPTS,pts>=0 else {return}
         if !input.isReadyForMoreMediaData && !first {return}
-        let output=o.camera==nil ? image : composite(image)
+        let output=hasLayers ? composite(image) : image
         guard pixels.append(output,withPresentationTime:CMTime(seconds:pts,preferredTimescale:1000000)) else {
             fail(writer.error?.localizedDescription ?? "無法寫入畫面。")
         }
-        last=output;lastPTS=pts
-        if first {send("ready",["width":width,"height":height,"fps":o.fps,"mbps":rate,"encoder":"VideoToolbox "+videoName,"camera":o.camera != nil])}
+        last=output;lastPTS=pts;needsRender=false;renderedSecond=stampSecond
+        if first {send("ready",["width":width,"height":height,"fps":o.fps,"mbps":rate,"encoder":"VideoToolbox "+videoName,"camera":o.camera != nil,"watermark":o.watermark != nil])}
     }
     func captureOutput(_ output:AVCaptureOutput,didOutput b:CMSampleBuffer,from connection:AVCaptureConnection){
         guard let sync=mic?.masterClock else {return}
@@ -228,7 +341,7 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
         guard !stopping,clock != nil,b.isValid else {return}
         guard let desc=b.formatDescription,let fmt=CMAudioFormatDescriptionGetStreamBasicDescription(desc)?.pointee,
               fmt.mSampleRate==48000,fmt.mBitsPerChannel==32,fmt.mFormatFlags & kAudioFormatFlagIsFloat != 0,
-              (1...2).contains(fmt.mChannelsPerFrame) else {fail("音訊格式不相容，請改用相容模式。")}
+              (1...2).contains(fmt.mChannelsPerFrame) else {fail("音訊格式不相容，請檢查 Mac 音訊裝置。")}
         let list=AudioBufferList.allocate(maximumBuffers:2)
         defer {free(list.unsafeMutablePointer)}
         var block:CMBlockBuffer?
@@ -248,6 +361,7 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
         if name=="stop" {stop();return}
         guard clock != nil else {return}
         if name=="pause" || name=="resume" {
+            needsRender=true
             _=tick(clock,now(),name=="pause" ? 1:2)
             send(name=="pause" ? "paused":"resumed")
         }
@@ -278,6 +392,8 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
     }
     // Exercise the actual encoder, Rust timebase and final mux without TCC access.
     func fixture() throws {
+        let probe=Crop(x:0.25,y:0.25,width:0.5,height:0.5).rect(CGSize(width:1920,height:1080))
+        precondition(probe==CGRect(x:480,y:270,width:960,height:540))
         try setup(320,180)
         var buffer:CVPixelBuffer?
         guard CVPixelBufferCreate(nil,320,180,kCVPixelFormatType_32BGRA,nil,&buffer)==0,let b=buffer else {fail("fixture")}

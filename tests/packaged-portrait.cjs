@@ -13,7 +13,7 @@ const assert=require('node:assert/strict');
     await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/index\.html/,{timeout:20000});
     await page.waitForLoadState('load');
     if(process.env.MAC_APP_EXE){
-      await require('./mac-mix.cjs')(page);
+      await assert.rejects(page.evaluate(()=>desktopRecorder.prepareRecording({engine:'browser',format:'mp4'})),/Rust/);
       // Reproduce the exact Electron failure through the real packaged IPC bridge.
       await app.evaluate(({desktopCapturer,systemPreferences})=>{
         const get=desktopCapturer.getSources, status=systemPreferences.getMediaAccessStatus;
@@ -25,12 +25,12 @@ const assert=require('node:assert/strict');
         systemPreferences.getMediaAccessStatus=type=>type==='screen'?'denied':status.call(systemPreferences,type);
       });
       try{
-        await page.evaluate(()=>{window.pickerResult=chooseDesktopCaptureSource(false)});
+        await page.evaluate(()=>{window.pickerResult=chooseDesktopCaptureSource(true)});
         const grid=page.locator('#desktopSourcePicker [data-grid]');
         await grid.getByText('開啟螢幕錄製權限').waitFor({timeout:8000});
         const message=await grid.innerText();
         assert.match(message,/尚未允許/);
-        assert.match(message,/Mac 系統選擇器/);
+        assert.doesNotMatch(message,/Mac 系統選擇器/);
         assert.doesNotMatch(message,/Failed to get sources|Error invoking remote/);
         await page.locator('#desktopSourcePicker [data-cancel]').click();
         assert.equal(await page.evaluate(()=>window.pickerResult),false);
@@ -42,17 +42,23 @@ const assert=require('node:assert/strict');
     const info=await page.evaluate(async data=>{
       const check=(ok,msg)=>{if(!ok)throw Error(msg)};
       if (navigator.platform.startsWith('Mac')) {
-        check(isMacAdvanced && recordingEngine.value==='browser' && recordingEngine.options.length===2,'Mac capture engine');
-        const hint=document.getElementById('advancedCodecHint');
+        check(isMacAdvanced && recordingEngine.value==='rust' && recordingEngine.options.length===1,'Mac capture engine');
+        const hint=document.getElementById('nativeEstimate');
         for(const [value,rate] of [['small',2],['high',8],['balanced',4]]){
           advancedQuality.value=value;advancedQuality.dispatchEvent(new Event('change'));
           check(hint.textContent.includes(rate+' Mbps') && hint.textContent.includes('GB／小時'),'Mac live size estimate '+value);
         }
         recordingEngine.value='rust';recordingEngine.dispatchEvent(new Event('change'));
-        check(!document.getElementById('rustEngineSettings').hidden && document.getElementById('watermarkPanel').classList.contains('mode-hidden'),'Mac native controls');
+        check(!document.getElementById('rustEngineSettings').hidden && !document.getElementById('watermarkPanel').classList.contains('mode-hidden'),'Mac native controls');
         check(!document.getElementById('cameraTogglePanel').classList.contains('mode-hidden') && !cameraControls.classList.contains('mode-hidden'),'Mac camera controls');
         check(document.getElementById('nativeEstimate').textContent.includes('4 Mbps'),'Mac native balanced rate');
         recordingEngine.value='browser';recordingEngine.dispatchEvent(new Event('change'));
+        check(recordingEngine.value==='rust' && !watermarkToggle.checked && !nativeWatermark(),'Mac native-only restored settings');
+        check(!displaySurfaceMode.querySelector('[value="region"]').disabled,'region available');
+        check(document.getElementById('macResolution').value==='4096','Retina default');
+        watermarkToggle.checked=true;watermarkTypeSelect.value='datetime';
+        check(nativeWatermark().clock,'date/time stamp');
+        watermarkToggle.checked=false;
         check(document.getElementById('desktopVersionLabel').textContent.includes('Mac'),'Mac edition');
       }
       const response=await fetch('/assets/person-model/vision_bundle.mjs',{method:'HEAD'});

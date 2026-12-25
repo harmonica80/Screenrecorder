@@ -6,7 +6,8 @@ const ffmpeg=process.env.FFMPEG_TEST_BINARY;
 for(const format of ['mp4','mkv']){
   const output=path.resolve('native-test.'+format);
   const camera=format==='mp4'?{x:0.5,y:0.25,width:0.25,aspect:1}:null;
-  const config=JSON.stringify({camera,format,output,ffmpeg,codec:'h264',quality:'balanced',fps:20,source:'monitor:1',microphone:true,systemAudio:true})+'\n';
+  const watermark=camera?{width:0.1,mx:0.05,my:0.05,position:'top-left',clock:false,texture:{w:16,h:16,hex:'0000ffff'.repeat(256)}}:null;
+  const config=JSON.stringify({watermark,camera,format,output,ffmpeg,codec:'h264',quality:'balanced',fps:20,source:'monitor:1',microphone:true,systemAudio:true})+'\n';
   function layer(channel){
     const data=Buffer.alloc(80*80*4);
     for(let y=8;y<44;y++)for(let x=10;x<70;x++){
@@ -29,6 +30,8 @@ for(const format of ['mp4','mkv']){
       const frame=spawnSync(ffmpeg,['-v','error','-i',output,'-ss',time,'-frames:v','1','-pix_fmt','rgb24','-f','rawvideo','pipe:1']);
       assert.equal(frame.status,0);
       const pixel=(x,y)=>Array.from(frame.stdout.subarray((y*320+x)*3,(y*320+x)*3+3));
+      const stamp=pixel(30,23);
+      assert.ok(stamp[2]>180 && stamp[0]<80,'watermark '+stamp);
       const top=pixel(200,65),bottom=pixel(200,110);
       console.log('Mac native camera pixels',top,bottom);
       assert.ok(top[ch]>180 && top[1-ch]<75);

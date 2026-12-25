@@ -6,12 +6,13 @@ window.chooseRecordingRegion = video => new Promise(resolve => {
   const stage = overlay.querySelector('[data-stage]');
   const box = overlay.querySelector('[data-box]');
   const ok = overlay.querySelector('[data-ok]');
-  canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+  const still=video instanceof HTMLImageElement;
+  canvas.width = still?video.naturalWidth:video.videoWidth; canvas.height = still?video.naturalHeight:video.videoHeight;
   stage.style.width = `${Math.min(940, innerWidth - 80, (innerHeight * .65) * canvas.width / canvas.height)}px`;
   let origin, selection;
-  const paint = () => { if (video.readyState >= 2) canvas.getContext('2d').drawImage(video, 0, 0); };
+  const paint = () => { if (still || video.readyState >= 2) canvas.getContext('2d').drawImage(video, 0, 0); };
   paint();
-  const timer = setInterval(paint, 250);
+  const timer = still?null:setInterval(paint, 250);
   const point = event => {
     const rect = canvas.getBoundingClientRect();
     return { x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)), y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)) };
@@ -25,7 +26,7 @@ window.chooseRecordingRegion = video => new Promise(resolve => {
     selection = { x: Math.floor(x * canvas.width / 2) * 2, y: Math.floor(y * canvas.height / 2) * 2, width: Math.floor(width * canvas.width / 2) * 2, height: Math.floor(height * canvas.height / 2) * 2 };
     Object.assign(box.style, { display: 'block', left: `${x * 100}%`, top: `${y * 100}%`, width: `${width * 100}%`, height: `${height * 100}%` });
     ok.disabled = selection.width < 32 || selection.height < 32;
-    overlay.querySelector('[data-size]').textContent = `${selection.width} × ${selection.height} 像素${ok.disabled ? '，請框選至少 32 × 32 像素' : ''}`;
+    overlay.querySelector('[data-size]').textContent = still ? `已選取畫面寬度的 ${Math.round(width*100)}%、高度的 ${Math.round(height*100)}%${ok.disabled?'，請放大範圍':''}` : `${selection.width} × ${selection.height} 像素${ok.disabled ? '，請框選至少 32 × 32 像素' : ''}`;
   });
   stage.addEventListener('pointerup', event => { if (stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId); });
   const close = value => { clearInterval(timer); document.removeEventListener('keydown', keydown); overlay.remove(); resolve(value); };

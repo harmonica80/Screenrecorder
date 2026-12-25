@@ -49,12 +49,23 @@ async function resolveCamera(ffmpeg, label) {
   return matchCamera(label,result.stderr || '');
 }
 
+function macOptions({crop,source,maxEdge,requireHardware}){
+  const extra={maxEdge:[1920,2560,4096].includes(maxEdge)?maxEdge:4096,requireHardware:requireHardware===true};
+  if(crop){
+    const {x,y,width,height}=crop;
+    if(!source.startsWith('monitor:') || ![x,y,width,height].every(Number.isFinite) ||
+       x<0 || y<0 || width<=0 || height<=0 || x+width>1.000001 || y+height>1.000001)throw Error('請重新框選錄影範圍。');
+    extra.crop={x,y,width,height};
+  }
+  return extra;
+}
 function validateRustOptions(options) {
   if (!['mp4', 'mkv'].includes(options.format)) throw new Error('Rust 原生模式目前支援 MP4／MKV。');
   if (!['auto', 'h264', 'h265'].includes(options.codec || 'auto')) throw new Error('原生影片編碼無效。');
   if (!/^(monitor|window):[1-9]\d*$/.test(options.source || '')) throw new Error('請重新選擇原生錄影來源。');
   return {
     ...validateScene(options),
+    ...(process.platform==='darwin'?macOptions(options):{}),
     source: options.source, format: options.format, codec: options.codec || 'auto',
     quality: ['high', 'small'].includes(options.quality) ? options.quality : 'balanced',
     systemAudio: !!options.systemAudio, microphone: !!options.microphone,

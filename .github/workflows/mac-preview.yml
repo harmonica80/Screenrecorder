@@ -18,7 +18,6 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     env:
-      MAC_APP_MIX_TEST: '1'
       ARCH: ${{ matrix.arch }}
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       FFMPEG_TEST_BINARY: ${{ github.workspace }}/vendor/ffmpeg/ffmpeg
@@ -77,9 +76,6 @@ jobs:
       - name: Test encoding and editing
         if: matrix.arch == 'x64'
         run: node --test --test-concurrency=1 desktop/native-media.test.js desktop/live-recording.test.js desktop/editor-output.test.js
-      - name: Check size of 1696x960 motion captures at three quality levels
-        if: matrix.arch == 'x64'
-        run: node tests/mac-size.cjs
       - name: Package Mac app
         run: |
           npx --no-install electron-builder --config desktop/mac-builder.json --mac dir --"$ARCH" --publish never
@@ -106,7 +102,7 @@ jobs:
           mkdir dmg
           ditto "$APP_PATH" "dmg/$(basename "$APP_PATH")"
           ln -s /Applications dmg/Applications
-          image="Screenrecorder-Pro-Advanced-0.3.0-beta.15-Mac-$ARCH.dmg"
+          image="Screenrecorder-Pro-Advanced-0.3.0-beta.16-Mac-$ARCH.dmg"
           for delay in 0 10 30; do
             sleep "$delay"
             if hdiutil create -ov -volname 'Screenrecorder Pro' -srcfolder dmg -format UDZO "$image"; then
@@ -117,7 +113,7 @@ jobs:
           shasum -a 256 "$image"
       - uses: actions/upload-artifact@v4
         with:
-          name: Screenrecorder-Pro-Advanced-0.3.0-beta.15-Mac-${{ matrix.arch }}
+          name: Screenrecorder-Pro-Advanced-0.3.0-beta.16-Mac-${{ matrix.arch }}
           path: '*.dmg'
           if-no-files-found: error
           retention-days: 14

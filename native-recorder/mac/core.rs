@@ -26,7 +26,7 @@ fn align(cursor:i64,target:i64,n:usize)->(usize,usize,usize){
         (d.max(0) as usize,skip,n-skip)
     }
 }
-struct Track {file:BufWriter<File>, cursor:i64}
+struct Track {file:BufWriter<File>, cursor:i64, scratch:Vec<u8>}
 struct Core {clock:Clock,tracks:[Option<Track>;2],base:String}
 #[no_mangle]
 unsafe extern "C" fn begin_core(base:*const c_char,mask:i32,start:f64)->*mut Core{
@@ -35,7 +35,7 @@ unsafe extern "C" fn begin_core(base:*const c_char,mask:i32,start:f64)->*mut Cor
     for i in 0..2 {
         if mask & (1<<i)!=0{
             let Ok(file)=File::create(format!("{base}.{i}")) else{return std::ptr::null_mut()};
-            tracks[i]=Some(Track{file:BufWriter::new(file),cursor:0});
+            tracks[i]=Some(Track{file:BufWriter::new(file),cursor:0,scratch:Vec::with_capacity(8192)});
         }
     }
     Box::into_raw(Box::new(Core{clock:Clock{start,gate:start,..Default::default()},tracks,base}))
@@ -54,8 +54,17 @@ unsafe extern "C" fn sound(c:&mut Core,id:i32,t:f64,l:*const f32,r:*const f32,st
     let n=n as usize;
     let (gap,skip,len)=align(track.cursor,(pts*RATE).round() as i64,n);
     if gap>48000*60 {return -1}
-    let mut data=Vec::with_capacity((gap+len)*4);
-    data.resize(gap*4,0);
+    let data=&mut track.scratch;
+    data.clear();
+    if gap>0 {
+        let zeros=[0u8;8192];
+        let mut left=gap*4;
+        while left>0{
+            let len=left.min(zeros.len());
+            if track.file.write_all(&zeros[..len]).is_err(){return -1}
+            left-=len;
+        }
+    }
     for i in 0..len{
         let x=skip as f64+(i*(n-skip)) as f64/len as f64;
         let j=x as usize;
@@ -66,7 +75,7 @@ unsafe extern "C" fn sound(c:&mut Core,id:i32,t:f64,l:*const f32,r:*const f32,st
             data.extend_from_slice(&(((v+(w-v)*a)*32767.) as i16).to_le_bytes());
         }
     }
-    if track.file.write_all(&data).is_err(){return -1}
+    if track.file.write_all(data).is_err(){return -1}
     track.cursor+=(gap+len) as i64;
     0
 }

@@ -274,6 +274,7 @@ function registerRecordingHandlers() {
   });
 
   ipcMain.handle('recording:prepare', async (_event, request) => {
+    if(macAdvanced && request?.engine!=='rust')throw Error('Mac 進階版只支援 Rust 原生錄影。');
     if (nativeMedia?.busy) throw new Error('影片處理中，請完成後再錄影。');
     if (activeRecording) throw new Error('上一段影片仍在儲存，請稍候。');
     const options = typeof request === 'string' ? { suggestedName:request } : request || {};
@@ -285,7 +286,7 @@ function registerRecordingHandlers() {
       if (!advancedEdition || !['darwin','win32'].includes(process.platform)) throw new Error('需要桌面進階版。');
       if(process.platform==='darwin'){
         if(options.camera && options.camera.processed!==true)throw Error('請先開啟攝影機預覽。');
-        if(options.watermark||options.software)throw Error('浮水印或指定軟體編碼請使用相容模式。');
+        if(options.software)throw Error('請選擇自動或硬體編碼。');
         if(options.microphone && !await require('electron').systemPreferences.askForMediaAccess('microphone'))throw Error('請在系統設定中允許麥克風，或取消錄製麥克風。');
       }
       await fs.access(pathForRustBinary());
