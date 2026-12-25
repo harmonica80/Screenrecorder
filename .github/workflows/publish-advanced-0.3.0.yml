@@ -1,0 +1,91 @@
+name: Publish advanced 0.3.0
+on:
+  push:
+    branches: [release-advanced-0.3.0]
+    paths: ['.github/workflows/publish-advanced-0.3.0.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  release:
+    if: github.repository == 'harmonica80/Screenrecorder'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: harmonica80/Screenrecorder
+      TAG: advanced-v0.3.0
+    steps:
+      - name: Verify source commits and download only the three approved builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          check_run(){
+            gh api "repos/$GH_REPO/actions/runs/$1" | jq -e --arg sha "$2" '.conclusion=="success" and .head_sha==$sha and .event=="push"'
+          }
+          check_run 51743690478 7bb12892ad97e8fcc6c1f1539fc0b26921d3a143
+          check_run 51743699633 bf21efdbc29bba633805faa5bc372284d544fb38
+          mkdir dist
+          gh run download 51743690478 -n Screenrecorder-Pro-Advanced-0.3.0 -D dist
+          for arch in arm64 x64; do
+            gh run download 51743699633 -n "Screenrecorder-Pro-Advanced-0.3.0-Mac-$arch" -D dist
+          done
+          cd dist
+          prefix=Screenrecorder-Pro-Advanced-0.3.0
+          echo "D3E0F43DCB5ABE63A7F08F40B6E72A87CF657BF80E6F4C404C3FD56F8B770892  $prefix-Portable.exe" | sha256sum -c -
+          for arch in arm64 x64; do
+            dmg="$prefix-Mac-$arch.dmg"
+            test -f "$dmg"
+            echo "$(cut -d ' ' -f 1 "$dmg.sha256")  $dmg" | sha256sum -c -
+          done
+          sha256sum "$prefix-Portable.exe" "$prefix-Mac-arm64.dmg" "$prefix-Mac-x64.dmg" | tee SHA256SUMS.txt
+      - name: Create a draft with verified assets and publish as latest
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'END_NOTES'
+          # 螢幕錄影工具 Pro 進階版 0.3.0
+          
+          Windows 和 macOS 同步推出正式版。兩個平台都已採用 Rust 原生錄影，支援整個螢幕、應用程式視窗與框選範圍。
+          
+          ## 下載與安裝
+          
+          - **Windows 10／11 x64** 請下載 `Screenrecorder-Pro-Advanced-0.3.0-Portable.exe`，免安裝。
+          - **Apple 晶片 Mac** 請下載 `Screenrecorder-Pro-Advanced-0.3.0-Mac-arm64.dmg`。
+          - **Intel Mac** 請下載 `Screenrecorder-Pro-Advanced-0.3.0-Mac-x64.dmg`。
+          
+          Mac 需 macOS 14.2 以上。開啟 DMG，將程式拖到「應用程式」。首次錄影請在「系統設定 → 隱私權與安全性」允許螢幕與系統音訊錄製，視需要開放麥克風及相機。變更權限後請按 ⌘Q 結束再重開。
+          
+          ## 本版重點
+          
+          - 以 MP4／MKV 原生錄影，可調整解析度、幀率及位元率。剪輯時可選快速輸出或精準剪輯，也能另存 WebM。
+          - 可指定麥克風，錄影前測試 5 秒並查看即時音量。
+          - 預覽區顯示可收合的容量資訊卡，記住顯示偏好。低容量提醒仍保留。
+          - 支援攝影機子母畫面、姓名牌、浮水印、去背、背景模糊與圖片背景。
+          - Windows 加入 GPU 框選、影格緩衝區重用與硬體編碼試編。「人像清晰（自動 GPU）」支援離線 DirectML 推論，無法使用時改用 CPU。
+          - Mac 採用 ScreenCaptureKit 與 VideoToolbox，容量卡顯示原始畫面、框選與輸出尺寸。
+          
+          ## 安裝前請留意
+          
+          Windows 版未使用發行者憑證簽署。Mac 版採本機簽署，尚未取得 Apple Developer ID 簽章與公證，系統可能阻擋開啟。可用 `SHA256SUMS.txt` 核對下載檔。硬體加速依裝置與驅動程式而異，長時間錄製前建議先試錄。
+          
+          [線上版](https://harmonica80.github.io/Screenrecorder/) · [使用說明](https://github.com/harmonica80/Screenrecorder#readme) · [Windows 原始碼](https://github.com/harmonica80/Screenrecorder/tree/7bb12892ad97e8fcc6c1f1539fc0b26921d3a143) · [Mac 原始碼](https://github.com/harmonica80/Screenrecorder/tree/bf21efdbc29bba633805faa5bc372284d544fb38)
+          
+          GitHub 自動附加的 Source code 壓縮檔對應 Windows 發行分支。Mac 原始碼請使用上方連結。
+          END_NOTES
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "Release already exists"; exit 1; fi
+          cd dist
+          prefix=Screenrecorder-Pro-Advanced-0.3.0
+          gh release create "$TAG" --target "$GITHUB_SHA" --draft --title '螢幕錄影工具 Pro 進階版 0.3.0｜Windows 與 macOS' --notes-file ../notes.md "$prefix-Portable.exe" "$prefix-Mac-arm64.dmg" "$prefix-Mac-x64.dmg" SHA256SUMS.txt
+          gh release view "$TAG" --json assets,isDraft | jq -e '.isDraft and (.assets|length==4) and all(.assets[]; .size>0 and .state=="uploaded")'
+          gh release edit "$TAG" --draft=false --prerelease=false --latest
+      - name: Verify published release and download links
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/releases/tags/$TAG" | tee release.json | jq -e '.draft==false and .prerelease==false and (.assets|length==4)'
+          jq -r '.html_url,.assets[].browser_download_url' release.json
+          gh api "repos/$GH_REPO/releases/latest" --jq .tag_name
+          mkdir verify
+          gh release download "$TAG" --dir verify
+          cd verify
+          sha256sum -c SHA256SUMS.txt
