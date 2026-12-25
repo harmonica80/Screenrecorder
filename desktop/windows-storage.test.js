@@ -1,6 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {estimate,monitor,confirmSpace}=require('./windows-storage');
+const {estimate,monitor,checkSpace}=require('./windows-storage');
 test('mixed AAC counted once, PCM scratch counted separately',()=>{
   const a=estimate({},1e10),b=estimate({microphone:true},1e10),c=estimate({microphone:true,systemAudio:true},1e10);
   assert.equal(a.minute,'30.0');assert.equal(b.minute,'31.2');assert.equal(c.hour,'1.87');
@@ -24,9 +24,12 @@ test('a closed session ignores late space reports',async()=>{
   const disk=monitor({},'video.mp4',42,e=>events.push(e),()=>events.push('stop'),async()=>1,async()=>({size:1}));
   const check=disk.check(1);disk.close();await check;assert.deepEqual(events,[]);
 });
-test('cancel before file creation',async()=>{
-  const result=await confirmSpace(process.cwd(),{},async opts=>{
-    assert.match(opts.detail,/GB／小時/);return {response:1};
-  });
-  assert.equal(result,false);
+test('preflight returns overlay data without prompting, blocks only unsafe space',async()=>{
+  const folder=process.cwd();
+  const p=await checkSpace(folder,{},async()=>1e10);
+  assert.equal(p.folder,folder);
+  assert.equal(p.freeGB,'10.00');
+  assert.equal(p.warn,false);
+  assert.equal((await checkSpace(folder,{},async()=>600000000)).warn,true);
+  await assert.rejects(checkSpace(folder,{},async()=>1),/可用空間不足/);
 });

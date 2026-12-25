@@ -18,17 +18,10 @@ async function available(folder){
   if(!Number.isFinite(free)||free<0)throw Error('無法讀取可用磁碟空間。');
   return free;
 }
-async function confirmSpace(folder,options,show){
-  const p=estimate(options,await available(folder));
+async function checkSpace(folder,options,readFree=available){
+  const p=estimate(options,await readFree(folder));
   if(p.seconds<10)throw Error('可用空間不足以安全封裝影片，請選擇其他磁碟或釋放空間。');
-  const duration=p.seconds<60?'不到 1 分鐘':Math.floor(p.seconds/3600)+' 小時 '+Math.floor(p.seconds/60)%60+' 分鐘';
-  const result=await show({type:p.seconds<300?'warning':'info',message:p.seconds<300?'可錄時間少於 5 分鐘':'確認錄影容量',
-    detail:[folder,'可用 '+p.freeGB+' GB，估計可錄 '+duration+'。',
-      '以影像 '+p.rate+' Mbps 估算，成品約 '+p.minute+' MB／分鐘、'+p.hour+' GB／小時。',
-      '已預留暫存音訊、影片副本及封裝空間。音源以 48 kHz 雙聲道估算，實際時間依畫面、音訊格式與編碼器而異。',
-      '空間不足時會提前停止錄影並嘗試儲存。'].join('\n'),
-    buttons:['繼續錄影','返回設定'],cancelId:1,defaultId:p.seconds<300?1:0});
-  return result.response===0;
+  return {...p,folder,warn:p.seconds<300};
 }
 function monitor(options,file,pid,notify,stop,readFree=available,stat=fs.stat){
   const {dir,name}=path.parse(file);
@@ -54,4 +47,4 @@ function monitor(options,file,pid,notify,stop,readFree=available,stat=fs.stat){
     }
   };
 }
-module.exports={estimate,confirmSpace,monitor};
+module.exports={estimate,checkSpace,monitor};

@@ -9,6 +9,16 @@ async function run() {
   const choose=(el,value)=>{el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}))};
   const visible=el=>el.getClientRects().length>0;
   if (recordingAdvancedPanel.classList.contains('panel-collapsed')) recordingAdvancedPanelToggle.click();
+  const space={folder:'C:/Test',rate:4,minute:'31.2',hour:'1.87',freeGB:'70.85',seconds:45360};
+  renderSpace(space,true);
+  check(!id('spaceCard').hidden && id('spaceSummary').textContent.includes('12 小時 36 分鐘'),'space preview');
+  id('hideSpace').click();
+  renderSpace(space,true);
+  check(id('spaceCard').hidden&&!id('showSpace').hidden,'remember collapsed space');
+  renderSpace({...space,seconds:90,warn:true});
+  check(id('spaceCard').hidden && id('showSpace').textContent.includes('1 分鐘'),'low warning without modal');
+  id('showSpace').click();
+  check(!id('spaceCard').hidden&&id('showSpace').hidden,'reopen capacity');
   check(!visible(recordingEngine)&&recordingEngine.value==='rust','Rust default');
   check(!displaySurfaceMode.querySelector('[value=region]').disabled,'region enabled');
   check(id('nativeMaxEdge').options.length===4 && id('nativeMaxEdge').value==='4096','resolution options');
