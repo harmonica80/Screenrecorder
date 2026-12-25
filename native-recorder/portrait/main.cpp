@@ -23,6 +23,9 @@ int wmain(int argc,wchar_t** argv) try {
     options.SetIntraOpNumThreads(1);
     options.DisableMemPattern();
     options.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
+    if(!GetProcAddress(GetModuleHandleW(L"onnxruntime.dll"),"OrtSessionOptionsAppendExecutionProvider_DML")){
+        fprintf(stderr,"Missing DirectML provider export");return 3;
+    }
     if(!verify){
         ComPtr<IDXGIFactory1> factory;
         if(FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))))return 2;
@@ -59,9 +62,17 @@ int wmain(int argc,wchar_t** argv) try {
         if(dims!=std::vector<int64_t>{1,256,256,6})return 5;
         const float* values=result[0].GetTensorData<float>();
         for(size_t i=0;i<n;++i){
-            const float bg=values[6*i];
-            if(!std::isfinite(bg)||bg<-.001f||bg>1.001f)return 6;
-            alpha[i]=static_cast<unsigned char>(std::clamp(1.f-bg,0.f,1.f)*255.f+.5f);
+            // MediaPipe's multiclass head returns logits. Normalize all six classes.
+            const float* cls=values+6*i;
+            const float top=*std::max_element(cls,cls+6);
+            float sum=0.f,background=0.f;
+            for(size_t k=0;k<6;++k){
+                float score=std::exp(cls[k]-top);
+                if(k==0)background=score;
+                sum+=score;
+            }
+            if(!std::isfinite(sum)||sum<=0.f)return 6;
+            alpha[i]=static_cast<unsigned char>((1.f-background/sum)*255.f+.5f);
         }
         if(fwrite(alpha.data(),1,n,stdout)!=n || fflush(stdout))return 7;
     }
