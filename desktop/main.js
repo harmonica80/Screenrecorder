@@ -284,7 +284,8 @@ function registerRecordingHandlers() {
     if (options.engine === 'rust') {
       if (!advancedEdition || !['darwin','win32'].includes(process.platform)) throw new Error('需要桌面進階版。');
       if(process.platform==='darwin'){
-        if(options.camera||options.watermark||options.software)throw Error('攝影機、浮水印或指定軟體編碼請使用相容模式。');
+        if(options.camera && options.camera.processed!==true)throw Error('請先開啟攝影機預覽。');
+        if(options.watermark||options.software)throw Error('浮水印或指定軟體編碼請使用相容模式。');
         if(options.microphone && !await require('electron').systemPreferences.askForMediaAccess('microphone'))throw Error('請在系統設定中允許麥克風，或取消錄製麥克風。');
       }
       await fs.access(pathForRustBinary());

@@ -49,6 +49,7 @@ const assert=require('node:assert/strict');
         }
         recordingEngine.value='rust';recordingEngine.dispatchEvent(new Event('change'));
         check(!document.getElementById('rustEngineSettings').hidden && document.getElementById('watermarkPanel').classList.contains('mode-hidden'),'Mac native controls');
+        check(!document.getElementById('cameraTogglePanel').classList.contains('mode-hidden') && !cameraControls.classList.contains('mode-hidden'),'Mac camera controls');
         check(document.getElementById('nativeEstimate').textContent.includes('4 Mbps'),'Mac native balanced rate');
         recordingEngine.value='browser';recordingEngine.dispatchEvent(new Event('change'));
         check(document.getElementById('desktopVersionLabel').textContent.includes('Mac'),'Mac edition');
@@ -97,6 +98,15 @@ const assert=require('node:assert/strict');
       }
       const pump=setInterval(drawScene,25);
       await Promise.race([webcamVideo.play(),wait(5000).then(()=>{throw Error('No camera frames');})]);
+      if(isMacAdvanced){
+        const saved=[cameraShapeSelect.value,backgroundEffectSelect.value];
+        cameraShapeSelect.value='circle';backgroundEffectSelect.value='none';
+        cameraTarget={width:160,height:160};
+        await sendEffectFrame();
+        check(packetCtx.getImageData(0,0,1,1).data[3]===0 && packetCtx.getImageData(80,80,1,1).data[3]===255,'Mac clipped raw camera');
+        cameraTarget=null;
+        [cameraShapeSelect.value,backgroundEffectSelect.value]=saved;
+      }
       const read=(context,x)=>context.getImageData(x,120,1,1).data;
       const shift=async pos=>{
         x=pos;

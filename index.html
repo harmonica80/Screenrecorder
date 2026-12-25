@@ -1188,7 +1188,7 @@
       if (!cameraToggle.checked || !isCameraVisible) return null;
       const track=cameraStream?.getVideoTracks()[0];
       if (!track?.label || track.readyState!=='live') throw new Error('請先開啟攝影機並確認預覽。');
-      const processed=backgroundEffectSelect.value!=='none';
+      const processed=isMacAdvanced || backgroundEffectSelect.value!=='none';
 
       const parent=previewContainer.getBoundingClientRect();
       const box=webcamContainer.getBoundingClientRect();
@@ -1197,7 +1197,7 @@
       const aspect=shape==='circle'?1:box.width/box.height;
       const ratio=n=>Math.max(0,Math.min(1,n));
       let decoration=null;
-      if (cameraBorderSelect.value!=='none' || (nameplateToggle.checked && nameplateText.value.trim())) {
+      if (!isMacAdvanced && (cameraBorderSelect.value!=='none' || (nameplateToggle.checked && nameplateText.value.trim()))) {
         const c=document.createElement('canvas');
         c.width=640;
         c.height=Math.round(c.width/aspect);
@@ -1225,7 +1225,7 @@
       const row = el => el.closest('label');
       if (isMacAdvanced) {
         row(byId('rustEncoderMode')).classList.add('mode-hidden');
-        byId('rustEngineSettings').lastElementChild.textContent='Mac 原生核心使用 VideoToolbox 自動選擇編碼器。錄製時編碼，停止後封裝 MP4／MKV。每個音源每小時暫存約 0.7 GB，請預留影片副本空間。攝影機、浮水印、框選及 WebM 請用相容模式。';
+        byId('rustEngineSettings').lastElementChild.textContent='Mac 原生核心使用 VideoToolbox 自動選擇編碼器。錄製時編碼，停止後封裝 MP4／MKV。每個音源每小時暫存約 0.7 GB，請預留影片副本空間。可使用攝影機、姓名牌及背景特效。錄影前請先調整子母畫面位置與大小。浮水印、框選及 WebM 請用相容模式。';
         const tip=document.createElement('p');
         tip.style.cssText='font-size:13px;margin-bottom:10px;line-height:1.6';
         tip.textContent='首次錄影請在「系統設定 → 隱私權與安全性」允許螢幕與系統音訊錄製，並依需要允許麥克風、相機。變更權限後請按 ⌘Q 結束再重開。';
@@ -1246,8 +1246,7 @@
       function sync() {
         const native = recordingEngine.value === 'rust';
         if (isMacAdvanced) {
-          for(const id of ['watermarkPanel','cameraTogglePanel','cameraControls'])hide(byId(id),native);
-          if(native && cameraToggle.checked)cameraToggle.click();
+          hide(byId('watermarkPanel'),native);
         }
         if (native !== previousNative) {
           if (native) {
@@ -1280,11 +1279,11 @@
         byId('rustEngineSettings').hidden=!native;
         hide(row(advancedRecordingMode), native || web);
         hide(row(advancedAutoConvert), !post);
-        hide(capture,native);
+        hide(capture,native || (isMacAdvanced && format==='mp4' && !post));
         hide(micDeviceSelect,native);
         micDeviceSelect.previousElementSibling.textContent=native?(isMacAdvanced?'使用 Mac 預設麥克風':'使用 Windows 預設麥克風'):'加入您的語音旁白解說';
         const effect=backgroundEffectSelect.value;
-        hide(row(cameraQualitySelect).parentElement,native && effect==='none');
+        hide(row(cameraQualitySelect).parentElement,!isMacAdvanced && native && effect==='none');
         byId('virtualPhotoRow').hidden=effect!=='image';
         byId('effectInfo').hidden=effect==='none';
         hide(row(segmentationQualitySelect),effect==='none');
@@ -1317,7 +1316,7 @@
           }
         }
         if (!isRecording && !isPreparing) encodingStatus.textContent = native ? '' :
-          mp4Capture ? '此處控制壓縮前段的 VP8 擷取品質，成品編碼由上方設定。' : '開始錄影時會顯示實際擷取格式。';
+          isMacAdvanced && mp4Capture ? '錄製 MP4 時會依畫質提高中間影像位元率，成品容量依輸出設定估算。' : mp4Capture ? '此處控制壓縮前段的 VP8 擷取品質，成品編碼由上方設定。' : '開始錄影時會顯示實際擷取格式。';
         refreshNativeRate();
       }
       if(isMacAdvanced)for(const el of [advancedQuality,sysAudioToggle,micToggle])el.addEventListener('change',sync);
@@ -1328,9 +1327,21 @@
       sync();
     }
     if (isAdvanced) desktopRecorder.onRustEvent(event => {
-      if (event.event === 'cameraSize' && isPreparing && cameraStream && backgroundEffectSelect.value!=='none') {
+      if (event.event === 'cameraSize' && isPreparing && cameraStream && (isMacAdvanced || backgroundEffectSelect.value!=='none')) {
         cameraTarget={width:event.width,height:event.height};
-        sendEffectFrame();
+        if(isMacAdvanced && backgroundEffectSelect.value==='none'){
+          const target=cameraTarget;
+          let previous=-1;
+          const pump=()=>{
+            if(cameraTarget!==target || !cameraStream)return;
+            if(!isPaused && !sendingFrame && webcamVideo.readyState>=2 && previous!==webcamVideo.currentTime){
+              previous=webcamVideo.currentTime;
+              sendEffectFrame();
+            }
+            setTimeout(pump,1000/Math.min(30,Number(nativeFps.value)||30));
+          };
+          pump();
+        }else sendEffectFrame();
       }
       if (event.event === 'progress' && rustRecording) {
         encodingStatus.textContent = nativeSummary + ' · 已錄製 ' + Math.floor(event.seconds) + ' 秒';
@@ -1872,13 +1883,29 @@
     const packetCanvas=document.createElement('canvas');
     const packetCtx=packetCanvas.getContext('2d',{willReadFrequently:true});
     async function sendEffectFrame(){
-      if (!cameraTarget || sendingFrame || !effectReady || performance.now()-effectTime>450) return;
+      const plain=isMacAdvanced && backgroundEffectSelect.value==='none';
+      if (!cameraTarget || sendingFrame || (!plain && (!effectReady || performance.now()-effectTime>450))) return;
       sendingFrame=true;
       try {
         const {width:w,height:h}=cameraTarget;
         if(packetCanvas.width!==w || packetCanvas.height!==h){packetCanvas.width=w;packetCanvas.height=h;}
         packetCtx.clearRect(0,0,w,h);
-        drawImageCover(packetCtx,webcamEffectCanvas,0,0,w,h);
+        if(isMacAdvanced){
+          const circle=cameraShapeSelect.value==='circle';
+          const radius=circle?Math.min(w,h)/2:cameraShapeSelect.value==='rounded'?18:0;
+          packetCtx.save();
+          try{
+            roundedRectPath(packetCtx,0,0,w,h,radius);
+            packetCtx.clip();
+            drawImageCover(packetCtx,plain?webcamVideo:webcamEffectCanvas,0,0,w,h);
+            if(cameraBorderSelect.value!=='none'){
+              packetCtx.lineWidth=Number(cameraBorderWidthSelect.value);
+              packetCtx.strokeStyle={white:'#fff',blue:'#3b82f6',amber:'#f59e0b'}[cameraBorderSelect.value];
+              packetCtx.stroke();
+            }
+            paintNameplate(packetCtx,0,0,w,h,circle);
+          }finally{packetCtx.restore()}
+        }else drawImageCover(packetCtx,webcamEffectCanvas,0,0,w,h);
         await desktopRecorder.sendCameraFrame(new Uint8Array(packetCtx.getImageData(0,0,w,h).data.buffer));
       } catch(error){console.warn('特效畫面傳輸失敗',error);}
       finally {sendingFrame=false;}
@@ -2972,7 +2999,7 @@
       timerInterval = setInterval(updateTimer, 1000);
       nativeSummary = 'Rust · ' + engine.encoder + ' · ' + engine.width + '×' + engine.height + ' · ' + engine.fps + ' fps'
         + (engine.mbps ? ' · 目標 ' + engine.mbps + ' Mbps' : '')
-        + (camera?.processed ? ' · '+backgroundEffectSelect.selectedOptions[0].text : engine.camera ? ' · 攝影機' : '') + (engine.watermark ? ' · 浮水印' : '')
+        + (camera?.processed ? ' · 攝影機 · '+backgroundEffectSelect.selectedOptions[0].text : engine.camera ? ' · 攝影機' : '') + (engine.watermark ? ' · 浮水印' : '')
         + (!engine.watermark && !engine.camera ? ' · 原始影像直錄' : '');
       encodingStatus.textContent = nativeSummary;
       setUIState('recording');
@@ -3111,6 +3138,9 @@
 
         // 6. 依使用者選擇與瀏覽器能力設定編碼
         const encoding = selectRecordingEncoding();
+        if(isMacAdvanced && recordingOutput.format==='mp4'){
+          encoding.bitRate=({small:8000000,balanced:12000000,high:20000000})[recordingOutput.quality]||12000000;
+        }
         if (recordingOutput.format === 'mp4' && MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')) {
           encoding.mimeType = 'video/webm;codecs=vp8,opus';
           encoding.label = 'MP4 即時編碼（' + (recordingOutput.codec==='h265'?'H.265':'H.264') + '／AAC；來源 VP8）';

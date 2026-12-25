@@ -3,6 +3,7 @@ import AppKit
 import AVFoundation
 import ScreenCaptureKit
 import VideoToolbox
+import CoreImage
 
 func now() -> Double { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
 func send(_ event:String,_ data:[String:Any] = [:]) {
@@ -13,7 +14,11 @@ func send(_ event:String,_ data:[String:Any] = [:]) {
     FileHandle.standardOutput.write(line)
 }
 func fail(_ message:String) -> Never { send("error",["message":message]);exit(1) }
+struct Camera:Decodable {
+    let x,y,width,aspect:Double
+}
 struct Options:Decodable {
+    let camera:Camera?
     let source,output,ffmpeg,format,codec,quality:String
     let fps:Int
     let mbps:Int?
@@ -32,6 +37,77 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
     var clock:UnsafeMutableRawPointer!
     var last:CVPixelBuffer?
     var lastPTS = -1.0
+    var screen:CVPixelBuffer?
+    var overlay:CIImage?
+    var cameraTimer:DispatchSourceTimer?
+    var cameraRect=CGRect.zero
+    var packetWidth=0,packetHeight=0
+    var cameraTime=0.0
+    var cameraLost=false
+    lazy var context=CIContext(options:[.cacheIntermediates:false])
+    let rgb=CGColorSpace(name:CGColorSpace.sRGB)!
+    func configureCamera(_ c:Camera){
+        let w=min(Double(width)*c.width,Double(height)*c.aspect)
+        let h=w/c.aspect
+        cameraRect=CGRect(x:min(Double(width)-w,c.x*Double(width)).rounded(),
+                          y:max(0,Double(height)*(1-c.y)-h).rounded(),width:w,height:h)
+        let factor=min(1,960/max(w,h))
+        packetWidth=max(2,Int((w*factor).rounded()))
+        packetHeight=max(2,Int((h*factor).rounded()))
+        send("cameraSize",["width":packetWidth,"height":packetHeight])
+    }
+    func acceptFrame(_ data:Data){
+        guard !stopping,packetWidth>0,data.count==packetWidth*packetHeight*4 else {return}
+        let raw=CIImage(bitmapData:data,bytesPerRow:packetWidth*4,size:CGSize(width:packetWidth,height:packetHeight),format:.RGBA8,colorSpace:rgb)
+        overlay=raw.premultiplyingAlpha()
+            .transformed(by:CGAffineTransform(scaleX:cameraRect.width/CGFloat(packetWidth),y:cameraRect.height/CGFloat(packetHeight)))
+            .transformed(by:CGAffineTransform(translationX:cameraRect.minX,y:cameraRect.minY))
+        cameraTime=now()
+        cameraLost=false
+    }
+    func composite(_ image:CVPixelBuffer)->CVPixelBuffer {
+        guard let overlay=overlay,let pool=pixels.pixelBufferPool else {fail("攝影機合成未就緒。")}
+        var target:CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil,pool,&target)==kCVReturnSuccess,let target=target else {fail("攝影機合成緩衝區不足。")}
+        let frame=overlay.composited(over:CIImage(cvPixelBuffer:image))
+        context.render(frame,to:target,bounds:CGRect(x:0,y:0,width:width,height:height),colorSpace:rgb)
+        return target
+    }
+    // ScreenCaptureKit can stop delivering complete frames on a static slide.
+    // Keep only the latest screen and camera; never queue stale webcam frames.
+    func scheduleCamera(){
+        let t=DispatchSource.makeTimerSource(queue:q)
+        t.schedule(deadline:.now(),repeating:.nanoseconds(1_000_000_000/o.fps),leeway:.milliseconds(1))
+        t.setEventHandler { [weak self] in
+            guard let self, !self.stopping,let image=self.screen,self.overlay != nil else {return}
+            let time=now()
+            if time-self.cameraTime>3 && !self.cameraLost && self.clock != nil && tick(self.clock,time,0)>=0 {
+                self.cameraLost=true
+                send("warning",["message":"攝影機畫面暫停更新，請確認攝影機連線及背景特效。"])
+            }
+            self.video(image,time)
+        }
+        cameraTimer=t;t.resume()
+    }
+    func readPacket()->Data?{
+        let size=packetWidth*packetHeight*4
+        guard size>0 else {return nil}
+        var data=Data(count:size)
+        let count=data.withUnsafeMutableBytes { bytes in fread(bytes.baseAddress!,1,size,stdin) }
+        return count==size ? data : nil
+    }
+    func readCommands(){
+        while let line=readLine(){
+            if line=="frame" {
+                guard let data=readPacket() else {break}
+                q.sync {self.acceptFrame(data)}
+            } else if let obj=try? JSONDecoder().decode([String:String].self,from:Data(line.utf8)),let cmd=obj["command"] {
+                q.async {self.command(cmd)}
+                if cmd=="stop" {return}
+            }
+        }
+        q.async {self.stop()}
+    }
     var stopping=false
     var width=0,height=0,rate=0
     var timer:DispatchSourceTimer?
@@ -55,11 +131,15 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
             AVVideoMaxKeyFrameIntervalDurationKey:2,AVVideoAllowFrameReorderingKey:false]]
         input=AVAssetWriterInput(mediaType:.video,outputSettings:settings)
         input.expectsMediaDataInRealTime=true
-        pixels=AVAssetWriterInputPixelBufferAdaptor(assetWriterInput:input,sourcePixelBufferAttributes:nil)
+        let attrs:[String:Any]=[kCVPixelBufferPixelFormatTypeKey as String:kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String:width,kCVPixelBufferHeightKey as String:height,
+            kCVPixelBufferIOSurfacePropertiesKey as String:[String:Any]()]
+        pixels=AVAssetWriterInputPixelBufferAdaptor(assetWriterInput:input,sourcePixelBufferAttributes:o.camera==nil ? nil : attrs)
         guard writer.canAdd(input) else {fail("此 Mac 無法使用所選編碼，請改用 H.264 或相容模式。")}
         writer.add(input)
         guard writer.startWriting() else {fail(writer.error?.localizedDescription ?? "無法初始化影像編碼。")}
         writer.startSession(atSourceTime:.zero)
+        if let c=o.camera {configureCamera(c)}
     }
     func start() async throws {
         let content=try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
@@ -98,6 +178,7 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
         }
         try await sc.startCapture()
         q.async {
+            if self.o.camera != nil {self.scheduleCamera()}
             let t=DispatchSource.makeTimerSource(queue:self.q)
             t.schedule(deadline:.now()+1,repeating:1)
             t.setEventHandler {
@@ -105,7 +186,8 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
                 if self.clock != nil {send("progress",["seconds":tick(self.clock,now(),3)])}
             }
             self.timer=t;t.resume()
-            self.q.asyncAfter(deadline:.now()+12){if self.clock==nil {fail("未收到有效畫面，請檢查螢幕錄製權限。")}}
+            self.q.asyncAfter(deadline:.now()+12){if self.clock==nil && self.o.camera != nil && self.overlay==nil {fail("尚未收到攝影機畫面，請確認預覽與相機權限。")}
+                if self.clock==nil {fail("未收到有效畫面，請檢查螢幕錄製權限。")}}
         }
     }
     func stream(_ stream:SCStream,didStopWithError error:Error){
@@ -118,6 +200,7 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
         guard type == .screen,let image=b.imageBuffer,t.isFinite else {return}
         if let info=CMSampleBufferGetSampleAttachmentsArray(b,createIfNecessary:false) as? [[SCStreamFrameInfo:Any]],
            let status=info.first?[.status] as? Int,status != SCFrameStatus.complete.rawValue {return}
+        if o.camera != nil {screen=image;return}
         video(image,t)
     }
     func video(_ image:CVPixelBuffer,_ t:Double){
@@ -130,11 +213,12 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
         if writer.status == .failed {fail(writer.error?.localizedDescription ?? "影像編碼失敗。")}
         guard pts>lastPTS,pts>=0 else {return}
         if !input.isReadyForMoreMediaData && !first {return}
-        guard pixels.append(image,withPresentationTime:CMTime(seconds:pts,preferredTimescale:1000000)) else {
+        let output=o.camera==nil ? image : composite(image)
+        guard pixels.append(output,withPresentationTime:CMTime(seconds:pts,preferredTimescale:1000000)) else {
             fail(writer.error?.localizedDescription ?? "無法寫入畫面。")
         }
-        last=image;lastPTS=pts
-        if first {send("ready",["width":width,"height":height,"fps":o.fps,"mbps":rate,"encoder":"VideoToolbox "+videoName])}
+        last=output;lastPTS=pts
+        if first {send("ready",["width":width,"height":height,"fps":o.fps,"mbps":rate,"encoder":"VideoToolbox "+videoName,"camera":o.camera != nil])}
     }
     func captureOutput(_ output:AVCaptureOutput,didOutput b:CMSampleBuffer,from connection:AVCaptureConnection){
         guard let sync=mic?.masterClock else {return}
@@ -170,7 +254,7 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
     }
     func stop(_ forced:Double?=nil){
         guard !stopping else {return}
-        stopping=true;timer?.cancel()
+        stopping=true;timer?.cancel();cameraTimer?.cancel()
         guard clock != nil else {fail("尚未收到螢幕畫面。")}
         send("finalizing")
         let end=max(forced ?? tick(clock,now(),3),lastPTS+1/Double(o.fps))
@@ -204,6 +288,10 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
         for i in 0..<100 {
             if i==50 {_=tick(clock,10.5,1);_=tick(clock,12.5,2)}
             let t=10+Double(i)/100+(i>=50 ? 2:0)
+            if o.camera != nil && (i==0 || i==50) {
+                guard readLine()=="frame",let frame=readPacket() else {fail("camera packet")}
+                acceptFrame(frame)
+            }
             if i%5==0 {
                 while !input.isReadyForMoreMediaData && writer.status == .writing {usleep(2000)}
                 video(b,t)
@@ -260,13 +348,7 @@ func nativeSources(_ kind:String) async throws {
             if CommandLine.arguments.contains("--self-test") {try capture.fixture()}
             else {
                 try await capture.start()
-                DispatchQueue.global().async {
-                    while let s=readLine(){
-                        guard let obj=try? JSONDecoder().decode([String:String].self,from:Data(s.utf8)),let cmd=obj["command"] else {continue}
-                        capture.q.async {capture.command(cmd)}
-                    }
-                    capture.q.async {capture.stop()}
-                }
+                DispatchQueue.global().async {capture.readCommands()}
             }
             while true {try await Task.sleep(nanoseconds:1_000_000_000)}
         } catch {fail(error.localizedDescription)}
