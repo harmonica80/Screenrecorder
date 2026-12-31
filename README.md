@@ -7,13 +7,19 @@
 | 平台 | 開啟或下載 | 使用方式 |
 | --- | --- | --- |
 | 線上版 | [開啟螢幕錄影工具](https://harmonica80.github.io/Screenrecorder/) | 在瀏覽器選擇螢幕、視窗或分頁，錄完後下載影片 |
-| Windows 10／11 x64 | [進階版 0.3.0 · 免安裝 EXE](https://github.com/harmonica80/Screenrecorder/releases/download/advanced-v0.3.0/Screenrecorder-Pro-Advanced-0.3.0-Portable.exe) | 下載後執行 |
-| Mac · Apple 晶片（M 系列） | [進階版 0.3.0 · ARM64 DMG](https://github.com/harmonica80/Screenrecorder/releases/download/advanced-v0.3.0/Screenrecorder-Pro-Advanced-0.3.0-Mac-arm64.dmg) | macOS 14.2 以上，開啟 DMG 後將程式拖到「應用程式」 |
-| Mac · Intel | [進階版 0.3.0 · x64 DMG](https://github.com/harmonica80/Screenrecorder/releases/download/advanced-v0.3.0/Screenrecorder-Pro-Advanced-0.3.0-Mac-x64.dmg) | macOS 14.2 以上，安裝方式同上 |
+| Windows 10／11 x64 | [進階版 0.3.1 · 免安裝 EXE](https://github.com/harmonica80/Screenrecorder/releases/download/advanced-v0.3.1/Screenrecorder-Pro-Advanced-0.3.1-Portable.exe) | 下載後執行 |
+| Mac · Apple 晶片（M 系列） | [進階版 0.3.1 · ARM64 DMG](https://github.com/harmonica80/Screenrecorder/releases/download/advanced-v0.3.1/Screenrecorder-Pro-Advanced-0.3.1-Mac-arm64.dmg) | macOS 14.2 以上，開啟 DMG 後將程式拖到「應用程式」 |
+| Mac · Intel | [進階版 0.3.1 · x64 DMG](https://github.com/harmonica80/Screenrecorder/releases/download/advanced-v0.3.1/Screenrecorder-Pro-Advanced-0.3.1-Mac-x64.dmg) | macOS 14.2 以上，安裝方式同上 |
 
-[正式版發布說明](https://github.com/harmonica80/Screenrecorder/releases/tag/advanced-v0.3.0) · [SHA-256 校驗碼](https://github.com/harmonica80/Screenrecorder/releases/download/advanced-v0.3.0/SHA256SUMS.txt) · [歷史版本](https://github.com/harmonica80/Screenrecorder/releases)
+[正式版發布說明](https://github.com/harmonica80/Screenrecorder/releases/tag/advanced-v0.3.1) · [SHA-256 校驗碼](https://github.com/harmonica80/Screenrecorder/releases/download/advanced-v0.3.1/SHA256SUMS.txt) · [歷史版本](https://github.com/harmonica80/Screenrecorder/releases)
 
 Mac 使用者可從「蘋果選單 → 關於這台 Mac」查看晶片或處理器。Mac 版採本機簽署，尚未取得 Apple Developer ID 簽章與公證，macOS 可能阻擋開啟。Windows 免安裝檔未使用發行者憑證簽署。請從本專案下載，確認檔案來源後再使用。
+
+## 進階版 0.3.1 更新重點
+
+- **五種介面語言**　首次啟動跟隨系統語言，可從右上角的地球圖示切換繁體中文、简体中文、English、日本語或 한국어。切換立即生效，下次啟動會保留選擇。未支援的系統語言預設顯示英文。
+- **縮小啟動視窗**　Windows 和 Mac 預設以 1100 × 720 開啟，仍可手動放大或最大化。
+- **修正 Mac 特定視窗錄影**　錄影前依位元率估算容量，開始後再顯示視窗與輸出尺寸，避免預先讀取視窗資訊失敗時誤報權限問題。
 
 ## 桌面進階版快速開始
 
