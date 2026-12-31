@@ -25,7 +25,7 @@ const messages = {
   "標準畫質（長邊上限 1920）": ["标准（长边最多 1920）","Standard (long edge ≤ 1920)","標準（長辺最大 1920）","표준 (긴 변 최대 1920)"],
   "低解析度（長邊上限 1280）": ["低分辨率（长边最多 1280）","Low (long edge ≤ 1280)","低解像度（長辺最大 1280）","저해상도 (긴 변 최대 1280)"],
   "編碼加速": ["编码加速","Encoding acceleration","エンコード支援","인코딩 가속"],
-  "自動偵測硬體編碼，無可用裝置時使用 CPU": ["自动检测硬件，不可用时使用 CPU","Auto (hardware, then CPU)","自動（ハードウェア優先、次に CPU）","자동 (하드웨어 우선, 이후 CPU)"],
+  "自動偵測硬體編碼，無可用裝置時使用 CPU": ["自动（硬件优先，备用 CPU）","Auto (hardware, then CPU)","自動（機器優先、次に CPU）","자동 (하드웨어 우선, 이후 CPU)"],
   "CPU 軟體編碼": ["CPU 软件编码","Software (CPU)","ソフトウェア（CPU）","소프트웨어 (CPU)"],
   "螢幕幀率": ["录制帧率","Frame rate","フレームレート","프레임 속도"],
   "目標位元率": ["目标码率","Target bitrate","目標ビットレート","목표 비트 전송률"],
@@ -45,7 +45,7 @@ const messages = {
   "影片編碼": ["视频编码","Video codec","映像コーデック","비디오 코덱"],
   "預設（MP4：H.264；MKV 即時：保留原編碼）": ["默认（MP4 用 H.264，MKV 保留原编码）","Default (MP4 H.264, MKV copy)","既定（MP4 H.264、MKV コピー）","기본 (MP4 H.264, MKV 복사)"],
   "H.264（相容性佳）": ["H.264（兼容性好）","H.264 (compatible)","H.264（互換性重視）","H.264 (호환성)"],
-  "H.265／HEVC（節省空間，較耗 CPU）": ["H.265／HEVC（节省空间，CPU 负载高）","H.265 / HEVC (smaller, CPU intensive)","H.265 / HEVC（容量小、CPU 負荷大）","H.265 / HEVC (용량 절약, CPU 부하 증가)"],
+  "H.265／HEVC（節省空間，較耗 CPU）": ["H.265 / HEVC（省空间，CPU 高）","H.265 / HEVC (smaller, high CPU)","H.265 / HEVC（小容量・高負荷）","H.265 / HEVC (저용량, 고부하)"],
   "H.265 使用軟體編碼，支援 MP4／MKV；播放相容性依裝置而異，檔案大小仍取決於內容與畫質。MKV 無損封裝會保留原編碼，不套用此選項。": ["H.265 使用软件编码，支持 MP4 和 MKV。兼容性因设备而异，大小取决于内容和画质。MKV 无损封装保留原编码。","H.265 uses software encoding for MP4 and MKV. Playback varies by device. Size depends on content and quality. Lossless MKV keeps the source codec.","H.265 は MP4 と MKV のソフトウェア処理です。再生は機器、容量は内容と画質に依存します。無劣化 MKV は元のコーデックを保持します。","H.265는 MP4 및 MKV에 소프트웨어 인코딩을 사용합니다. 재생은 기기에 따라, 크기는 내용과 화질에 따라 다릅니다. 무손실 MKV는 원본 코덱을 유지합니다."],
   "輸出畫質": ["输出画质","Output quality","出力画質","출력 화질"],
   "平衡": ["均衡","Balanced","バランス","균형"],
@@ -385,7 +385,7 @@ const messages = {
   "硬體編碼": ["硬件编码","Hardware encoding","ハードウェア処理","하드웨어 인코딩"],
   "框選": ["框选","Region","範囲","영역"],
   "目標": ["目标","Target","目標","목표"],
-  "正在完成影片儲存": ["正在保存视频","Saving video","動画保存中","영상 저장 중"],
+  "正在完成影片儲存": ["正在保存视频","Saving video","保存中","저장 중"],
   "錄影已儲存": ["录制已保存","Recording saved","録画保存済み","녹화 저장됨"],
   "正在轉檔": ["正在转换","Converting","変換中","변환 중"],
   "在資料夾中顯示": ["在文件夹中显示","Show in folder","フォルダーで表示","폴더에서 보기"],
@@ -442,6 +442,56 @@ const messages = {
   "可前往下載頁更新": ["可前往下载页更新","Visit downloads to update","ダウンロードから更新できます","다운로드에서 업데이트하세요"],
   "檢查更新失敗": ["检查更新失败","Update check failed","更新確認失敗","업데이트 확인 실패"],
   "請確認網路後重試": ["请检查网络后重试","Check connection and retry","接続を確認して再試行","네트워크 확인 후 다시 시도"],
+  "選擇": ["选择","Select","選択","선택"],
+  "請重新選擇": ["请重新选择","Select again","再選択してください","다시 선택하세요"],
+  "預設": ["默认","Default","既定","기본"],
+  "錄音裝置": ["录音设备","Input device","入力機器","입력 장치"],
+  "系統預設": ["系统默认","System default","システム既定","시스템 기본값"],
+  "無法取得裝置資訊": ["无法获取设备信息","Device details unavailable","機器情報を取得できません","장치 정보 없음"],
+  "未回報": ["未报告","Unknown","不明","알 수 없음"],
+  "請先選擇圖片": ["请先选择图片","Choose an image","画像を選択","이미지 선택"],
+  "請選擇有效圖片": ["请选择有效图片","Choose a valid image","有効な画像を選択","유효한 이미지 선택"],
+  "人像清晰": ["人像清晰","Portrait","人物優先","인물 우선"],
+  "人像保護": ["人像保护","Portrait protection","人物保護","인물 보호"],
+  "實驗性": ["实验性","Experimental","試験版","실험"],
+  "快速模型": ["快速模型","Fast model","高速モデル","고속 모델"],
+  "內建模型": ["内置模型","Built-in model","内蔵モデル","내장 모델"],
+  "內建人像模型": ["内置人像模型","Built-in portrait model","内蔵人物モデル","내장 인물 모델"],
+  "正在更新人像範圍": ["正在更新人像范围","Updating mask","人物領域を更新中","인물 영역 갱신 중"],
+  "合成": ["合成","Compositing","合成","합성"],
+  "自動降載": ["自动降低负载","Reduced load","負荷軽減","부하 감소"],
+  "無法啟動": ["无法启动","Cannot start","起動できません","시작 불가"],
+  "繼續使用內建人像模型": ["继续使用内置人像模型","Using built-in portrait model","内蔵人物モデルを使用します","내장 인물 모델 사용"],
+  "無法使用": ["无法使用","Unavailable","利用不可","사용 불가"],
+  "改用": ["改用","Switch to","切り替え","전환"],
+  "暫用快速模式": ["暂用快速模式","Using fast mode temporarily","一時的に高速モードを使用","임시 고속 모드"],
+  "無法更新背景": ["无法更新背景","Cannot update background","背景を更新できません","배경 갱신 불가"],
+  "請切換去背品質": ["请切换抠图质量","Change segmentation quality","切り抜き品質を変更してください","배경 제거 품질 변경"],
+  "影片尚未準備完成": ["视频尚未准备好","Video not ready","準備中","동영상 준비 중"],
+  "分割時間必須位於影片中間": ["分割时间必须在视频内","Split point must be inside the video","動画の途中を指定してください","영상 중간에 분할점을 지정하세요"],
+  "結束時間必須大於開始時間": ["结束时间必须晚于开始时间","End must be after start","終了は開始より後にしてください","종료 시간은 시작 시간 이후여야 합니다"],
+  "時間格式請輸入「分:秒」，例如 1:30。": ["请输入分:秒，例如 1:30。","Enter minutes and seconds, e.g. 1:30.","分:秒で入力してください（例 1:30）。","분:초 형식으로 입력하세요 (예 1:30)."],
+  "音軌中沒有明顯聲音": ["音轨中没有明显声音","No audible signal","音声信号なし","소리 없음"],
+  "沒有音軌或無法量測": ["没有音轨或无法测量","No measurable audio","音声を測定できません","측정 가능한 오디오 없음"],
+  "原音為靜音": ["原声静音","Source silent","原音なし","원음 무음"],
+  "輸出為靜音": ["输出静音","Output silent","出力は無音","출력 무음"],
+  "已限制過高峰值": ["已限制过高峰值","Peak limiting applied","ピーク制限済み","피크 제한 적용"],
+  "尚未變更音量": ["尚未调整音量","Volume unchanged","音量変更なし","볼륨 변경 없음"],
+  "請先調整整體音量或音量節點": ["请先调整整体音量或音量节点","Adjust volume or curve first","音量またはカーブを先に調整してください","볼륨이나 곡선을 먼저 조절하세요"],
+  "完整影片轉檔及音量調整完成": ["视频转换及音量调整完成","Conversion and volume adjustment complete","変換と音量調整が完了","변환 및 볼륨 조절 완료"],
+  "正在套用局部音量節點並重新輸出影片": ["正在应用音量节点并重新输出","Applying curve and exporting","音量カーブを適用して出力中","볼륨 곡선 적용 및 내보내기 중"],
+  "局部音量調整完成": ["局部音量调整完成","Curve applied","音量カーブを適用しました","볼륨 곡선 적용됨"],
+  "輸出失敗": ["输出失败","Export failed","出力失敗","내보내기 실패"],
+  "影片輸出失敗": ["视频输出失败","Video export failed","動画出力失敗","동영상 내보내기 실패"],
+  "設定儲存位置失敗": ["设置保存位置失败","Cannot set save folder","保存先の設定失敗","저장 폴더 설정 실패"],
+  "設定儲存失敗": ["设置保存失败","Cannot save settings","設定の保存失敗","설정 저장 실패"],
+  "重設失敗": ["重置失败","Reset failed","リセット失敗","초기화 실패"],
+  "正在寫入硬碟": ["正在写入硬盘","Writing to disk","書き込み中","저장 중"],
+  "準備寫入": ["准备写入","Preparing to save","保存準備中","저장 준비 중"],
+  "寫入失敗": ["写入失败","Write failed","書き込み失敗","쓰기 실패"],
+  "影片寫入失敗": ["视频写入失败","Video write failed","動画書き込み失敗","영상 저장 실패"],
+  "無法完成錄影檔": ["无法完成录制文件","Cannot finalize recording","録画ファイルを完了できません","녹화 파일 마무리 실패"],
+  "影片已儲存，但播放失敗。請使用「在資料夾中顯示」開啟檔案。": ["视频已保存但无法播放，请从文件夹打开。","Saved but playback failed. Use Show in folder to open the file.","保存しましたが再生できません。フォルダーで表示して開いてください。","저장했지만 재생할 수 없습니다. 폴더에서 열어 주세요."],
   "攝影機移到左下": ["左下","Bottom left","左下","왼쪽 아래"],
   "下方置中": ["底部居中","Bottom center","下中央","아래쪽 가운데"],
   "攝影機移到下方置中": ["底部居中","Bottom center","下中央","아래쪽 가운데"],
@@ -504,6 +554,10 @@ else if (window.desktopRecorderBridge?.edition === 'advanced' && window.desktopR
     #languagePanel button:hover,#languagePanel [aria-pressed=true]{background:#eaf2ff}
     #languagePanel [aria-pressed=true]::before{content:'✓';float:right}
     html.desktop-mode main select{max-width:100%;min-width:0;text-overflow:ellipsis}
+    #advancedOutputSettings select{font-size:14px}
+    #advancedOutputSettings #nativeMaxEdge, #advancedOutputSettings #macResolution,
+    #advancedOutputSettings #advancedCodec, #advancedOutputSettings #rustEncoderMode{display:block;width:100%}
+    main .grid:has(>label>#cameraQualitySelect){grid-template-columns:minmax(0,1fr)}
     html.desktop-mode main button{overflow-wrap:anywhere}
     html.desktop-mode main section:first-child label{min-width:0}
     @media(max-width:1200px){html.desktop-mode main{padding:14px;gap:16px;grid-template-columns:minmax(350px,1fr) minmax(0,2fr)}}
@@ -552,6 +606,21 @@ else if (window.desktopRecorderBridge?.edition === 'advanced' && window.desktopR
       }else visit(record.target);
     }
   });
+  // Keep the full hardware fallback explanation available on hover.
+  const compactOptions = [
+    ['#macResolution','Retina 原始畫質（長邊上限 4096）','Retina 原畫質（長邊 ≤ 4096）'],
+    ['#rustEncoderMode','自動偵測硬體編碼，無可用裝置時使用 CPU','自動（硬體優先，備用 CPU）'],
+    ['#advancedCodec','H.265／HEVC（節省空間，較耗 CPU）','H.265 / HEVC（省空間，CPU 高）'],
+    ['#advancedFormat','WebM（即時錄影保留原編碼）','WebM（保留原編碼）']
+  ];
+  for(const [selector,source,short] of compactOptions){
+    const option=Array.from(document.querySelectorAll(selector+' option')).find(o=>o.textContent===source);
+    if(option){
+      messages[short]=messages[source];
+      option.title=source;
+      option.textContent=short;
+    }
+  }
   const originalTitle=document.title;
   function render(){
     lang=preference==='auto'?system:preference;
