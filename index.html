@@ -1042,6 +1042,9 @@
     let lastCompositeFrameAt = 0;
     let forceNextCompositeFrame = false;
     let recordingDownloadBlob = null;
+    const uiMessage = text => window.recorderTranslate?.(text) ?? text;
+    const recorderAlert = message => window.alert(uiMessage(message));
+    const recorderConfirm = message => window.confirm(uiMessage(message));
     const desktopRecorder = window.desktopRecorderBridge?.isDesktop ? window.desktopRecorderBridge : null;
     let desktopFinalizing = false;
     let editorExportBusy = false;
@@ -1103,7 +1106,7 @@
         for(const name of new Set(names)){
           if(!name)continue;
           const duplicate=names.indexOf(name)!==names.lastIndexOf(name);
-          const item=new Option(name+(duplicate?'（同名，請用系統預設）':''),name);
+          const item=new Option(name+(duplicate?'（同名，請用系統預設）':''),name);item.dataset.verbatim='';
           item.disabled=duplicate;nativeMic.add(item);
         }
         if(saved&&!names.includes(saved))nativeMic.add(new Option('已離線 · '+saved,saved));
@@ -1374,7 +1377,7 @@
       if (event.event === 'progress' && rustRecording) {
         encodingStatus.textContent = nativeSummary + ' · 已錄製 ' + Math.floor(event.seconds) + ' 秒';
       }
-      if (event.event === 'warning') { updateDesktopSaveStatus(event.message, true); alert(event.message); }
+      if (event.event === 'warning') { updateDesktopSaveStatus(event.message, true); recorderAlert(event.message); }
       if (event.event === 'finalizing' && rustRecording && isRecording) stopRecording();
       if (event.event === 'exit' && rustRecording && isRecording) stopRecording();
     });
@@ -1446,7 +1449,7 @@
           const button = event.currentTarget;
           button.disabled = true;
           try { showFolder(await desktopRecorder[action]()); }
-          catch (error) { alert('設定儲存位置失敗：' + error.message); }
+          catch (error) { recorderAlert('設定儲存位置失敗：' + error.message); }
           finally { button.disabled = false; }
         });
       }
@@ -1802,7 +1805,7 @@
       const file = watermarkImageInput.files?.[0];
       if (!file) return;
       if (file.type !== 'image/png') {
-        alert('浮水印圖片僅支援 PNG 格式。');
+        recorderAlert('浮水印圖片僅支援 PNG 格式。');
         watermarkImageInput.value = '';
         return;
       }
@@ -2547,6 +2550,7 @@
       devices.forEach((device, index) => {
         const option = document.createElement('option');
         option.value = device.deviceId;
+        if(device.label) option.dataset.verbatim="";
         option.textContent = device.label || `${fallbackName} ${index + 1}`;
         select.appendChild(option);
       });
@@ -2639,7 +2643,7 @@
         cameraToggle.checked = false;
         syncDeviceSelectStates();
         stopCameraPreview();
-        alert('無法存取攝影機，請確認瀏覽器權限與裝置是否正在使用。');
+        recorderAlert('無法存取攝影機，請確認瀏覽器權限與裝置是否正在使用。');
         return false;
       }
     }
@@ -3061,10 +3065,10 @@
 
     // 啟動錄製流程
     async function startRecording() {
-      if(testingMic){alert('請稍候，麥克風測試尚未完成。');return}
+      if(testingMic){recorderAlert('請稍候，麥克風測試尚未完成。');return}
       if (isRecording || editorExportBusy || isPreparing || desktopFinalizing || (mediaRecorder && mediaRecorder.state !== 'inactive')) return;
       if(cameraToggle.checked && isCameraVisible && backgroundEffectSelect.value==='image' && !backgroundPhoto){
-        alert('請先選擇背景圖片。');return;
+        recorderAlert('請先選擇背景圖片。');return;
       }
       try {
         desktopWriteQueue = Promise.resolve();
@@ -3135,7 +3139,7 @@
             });
             await refreshMediaDevices();
           } catch (e) {
-            alert("無法存取麥克風，將略過麥克風錄音。");
+            recorderAlert("無法存取麥克風，將略過麥克風錄音。");
             micToggle.checked = false;
           }
         }
@@ -3270,12 +3274,12 @@
           desktopPendingPath = '';
         }
 
-        // 避免將瀏覽器的原生權限錯誤訊息直接用 alert() 強制彈出干擾使用者
+        // 避免將瀏覽器的原生權限錯誤訊息直接用 recorderAlert() 強制彈出干擾使用者
         const errMsg = err.message || '';
         const isPermissionBug = errMsg.includes('系統音訊') || errMsg.includes('System Settings') || err.name === 'NotReadableError' || err.name === 'NotAllowedError';
 
         if (!isPermissionBug && err.name !== 'AbortError') {
-          alert("啟動錄影發生意外錯誤: " + errMsg);
+          recorderAlert("啟動錄影發生意外錯誤: " + errMsg);
         }
 
         stopMediaTracks(); // 清理可能殘留的軌道
@@ -3335,7 +3339,7 @@
           else lastResumeTime = Date.now();
           isPaused = next;
           setUIState(next ? 'paused' : 'recording');
-        } catch (error) { alert(error.message); }
+        } catch (error) { recorderAlert(error.message); }
         finally { rustPauseBusy = false; }
         return;
       }
@@ -3387,7 +3391,7 @@
       if (desktopRecorder) {
         await desktopWriteQueue;
         if (desktopWriteError) {
-          alert(`影片寫入失敗：${desktopWriteError.message}\n未完成檔案位置：${desktopPendingPath}\n檔案可能僅包含部分錄影。`);
+          recorderAlert(`影片寫入失敗：${desktopWriteError.message}\n未完成檔案位置：${desktopPendingPath}\n檔案可能僅包含部分錄影。`);
           await desktopRecorder.finalizeRecording().catch(() => {});
           desktopFinalizing = false;
           startBtn.disabled = newRecordBtn.disabled = stopBtn.disabled = false;
@@ -3403,7 +3407,7 @@
             try {
               desktopRecordingInfo = await nativeExport({filePath:nativeSourcePath,label:'完成',end:recordedDurationSeconds,format:recordingOutput.outputFormat,quality:recordingOutput.quality,codec:recordingOutput.codec});
               nativeSourcePath = desktopRecordingInfo.filePath;
-            } catch (error) { alert(error.message + '\n原始 WebM 錄影已保留：\n' + nativeSourcePath); }
+            } catch (error) { recorderAlert(error.message + '\n原始 WebM 錄影已保留：\n' + nativeSourcePath); }
           }
           desktopPendingPath = '';
           setUIState('finished');
@@ -3424,7 +3428,7 @@
           advanceRecordingSequence();
         } catch (error) {
           console.error('完成錄影檔失敗：', error);
-          alert(`無法完成錄影檔：${error.message}`);
+          recorderAlert(`無法完成錄影檔：${error.message}`);
           setUIState('ready');
         } finally {
           desktopFinalizing = false;
@@ -3521,7 +3525,7 @@
           } else unavailable();
           const caption=document.createElement('div');
           caption.style.cssText='padding:9px 4px 2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px';
-          caption.textContent=source.name;
+          caption.dataset.verbatim=""; caption.textContent=source.name;
           button.title=source.name;
           button.append(frame,caption);
           button.onclick=async()=>{
@@ -4122,7 +4126,7 @@
       gainControls.appendChild(volumeGainValue);
       document.getElementById('editorGainHelp').hidden = false;
       document.getElementById('resetEnvelope').addEventListener('click', () => {
-        if (volumeEnvelopePoints.length > 2 && !confirm('要移除所有局部音量節點並將白線重設為 100% 嗎？整體音量會保留。')) return;
+        if (volumeEnvelopePoints.length > 2 && !recorderConfirm('要移除所有局部音量節點並將白線重設為 100% 嗎？整體音量會保留。')) return;
         resetLocalEnvelope();
       });
       editorMasterGain.addEventListener('input', () => {
@@ -4706,13 +4710,13 @@
     async function beginNextRecording() {
       if (editorExportBusy || desktopFinalizing || isPreparing) return;
       if (desktopRecordingInfo) {
-        const shouldContinue = confirm(
+        const shouldContinue = recorderConfirm(
           `目前影片已經儲存完成：\n${desktopRecordingInfo.filePath}\n\n是否開始新的錄影？`
         );
         if (!shouldContinue) return;
         clearFinishedRecording();
       } else if (recordingDownloadBlob) {
-        const shouldDownload = confirm(
+        const shouldDownload = recorderConfirm(
           '目前已有錄製完成的影片。\n\n按「確定」：先下載目前影片，再開始新的錄影。\n按「取消」：不下載目前影片，直接開始新的錄影。'
         );
         if (shouldDownload) await downloadCurrentRecording();
@@ -4741,6 +4745,7 @@
     }
 
   </script>
+  <script src="assets/desktop-language.js"></script>
 </body>
 
 </html>
