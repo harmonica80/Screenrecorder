@@ -22,6 +22,15 @@ const { randomUUID } = require('node:crypto');
 const { createUniqueRecording, readSettings, writeSettings, serveRecording } = require('./recording-files');
 const playableRecordings = new Map();
 let saveSettings = {};
+const locale = advancedEdition ? require('../assets/desktop-language.js') : null;
+function systemLanguage() {
+  return app.getPreferredSystemLanguages()[0] || app.getSystemLocale() || 'en';
+}
+function ui(text) {
+  if (!advancedEdition) return text;
+  const saved = saveSettings.language;
+  return locale.translate(text, Object.hasOwn(locale.languages, saved) ? saved : locale.detect(systemLanguage()));
+}
 const settingsPath = () => path.join(app.getPath('userData'), 'recording-settings.json');
 let settingsQueue = Promise.resolve();
 function updateSettings(patch) {
@@ -131,6 +140,16 @@ async function closeActiveRecording({ remove = false } = {}) {
 }
 
 function registerRecordingHandlers() {
+  if (advancedEdition) {
+    ipcMain.on('language:get', event => {
+      event.returnValue = {system:systemLanguage(), preference:saveSettings.language || 'auto'};
+    });
+    ipcMain.handle('language:set', async (event, language) => {
+      if (event.sender !== mainWindow?.webContents || typeof language !== 'string' ||
+          (language !== 'auto' && !Object.hasOwn(locale.languages,language))) throw Error('Invalid language');
+      await updateSettings({language});
+    });
+  }
   ipcMain.on('app:edition', event => { event.returnValue = advancedEdition ? 'advanced' : 'lite'; });
   ipcMain.handle('media:import', async (_event, filePath) => {
     if (!advancedEdition || typeof filePath !== 'string' || !path.isAbsolute(filePath) || !/\.(webm|mp4|mkv|mov|m4v)$/i.test(filePath)) throw new Error('請選擇本機影片檔案。');
@@ -148,7 +167,7 @@ function registerRecordingHandlers() {
     if (!['mp4','mkv','webm'].includes(format)) throw new Error('影片格式無效。');
     let target = path.join(saveSettings.recordingDirectory || path.dirname(options.filePath), path.parse(options.filePath).name + '_' + String(options.label || '轉檔').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0,40) + '.' + format);
     if (!saveSettings.recordingDirectory) {
-      const result = await dialog.showSaveDialog(mainWindow,{title:'儲存處理後的影片',defaultPath:target,filters:[{name:format.toUpperCase()+' 影片',extensions:[format]}]});
+      const result = await dialog.showSaveDialog(mainWindow,{title:ui('儲存處理後的影片'),defaultPath:target,filters:[{name:format.toUpperCase()+ ' ' + ui('影片'),extensions:[format]}]});
       if (result.canceled || !result.filePath) throw new Error('已取消影片處理。');
       target = result.filePath;
     }
@@ -179,7 +198,7 @@ function registerRecordingHandlers() {
   ipcMain.handle('settings:get-folder', () => saveSettings.recordingDirectory || '');
   ipcMain.handle('settings:choose-folder', async () => {
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: '選擇預設錄影影片儲存位置',
+      title:ui('選擇預設錄影影片儲存位置'),
       defaultPath: saveSettings.recordingDirectory || app.getPath('videos'),
       properties: ['openDirectory', 'createDirectory']
     });
@@ -321,7 +340,7 @@ function registerRecordingHandlers() {
       catch (error) { throw new Error('預設儲存資料夾無法寫入，請重新選擇資料夾：' + error.message); }
     } else {
       const result = await dialog.showSaveDialog(mainWindow, {
-        title:'選擇錄影檔儲存位置', defaultPath:path.join(app.getPath('videos'),name),
+        title:ui('選擇錄影檔儲存位置'), defaultPath:path.join(app.getPath('videos'),name),
         filters:[{name:`${format.toUpperCase()} 影片`,extensions:[format]}],
         properties:['createDirectory','showOverwriteConfirmation']
       });
@@ -387,11 +406,11 @@ function registerRecordingHandlers() {
 function createWindow() {
   mainWindow = new BrowserWindow({
     icon: path.join(__dirname, '../assets/app-icon.ico'),
-    width: 1440,
-    height: 960,
+    width: advancedEdition ? 1100 : 1440,
+    height: advancedEdition ? 720 : 960,
     minWidth: 1100,
     minHeight: 720,
-    title: advancedEdition ? '螢幕錄影工具 Pro－進階測試版' : '螢幕錄影工具 Pro－輕量版',
+    title: advancedEdition ? ui('螢幕錄影工具 Pro 進階版') : '螢幕錄影工具 Pro－輕量版',
     backgroundColor: '#f8fafc',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

@@ -15,10 +15,15 @@ window.addEventListener('error', event => {
   else window.addEventListener('DOMContentLoaded', show, { once: true });
 });
 
+const edition = ipcRenderer.sendSync('app:edition');
 contextBridge.exposeInMainWorld('desktopRecorderBridge', {
   isDesktop: true,
   platform: process.platform,
-  edition: ipcRenderer.sendSync('app:edition'),
+  edition,
+  ...(edition === 'advanced' ? {
+    language: ipcRenderer.sendSync('language:get'),
+    setLanguage: language => ipcRenderer.invoke('language:set',language)
+  } : {}),
   importVideo: file => ipcRenderer.invoke('media:import', webUtils.getPathForFile(file)),
   exportNative: options => ipcRenderer.invoke('media:export', options),
   cancelNative: () => ipcRenderer.invoke('media:cancel'),
