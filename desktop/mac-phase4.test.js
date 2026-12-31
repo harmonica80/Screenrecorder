@@ -27,3 +27,20 @@ test('Mac retains device and limits without upscaling settings',{skip:process.pl
     assert.equal(o.microphoneName,'usb:1');
   }
 });
+
+test('Window plans use the native encoder rates without launching --inspect',async()=>{
+  const {recordingPlan}=require('./mac-preflight');
+  const cases=[['small',null,2],['balanced',null,4],['high',null,8],['high',17,17]];
+  for(const [quality,mbps,rate] of cases){
+    const plan=await recordingPlan('unused-window-helper',{source:'window:123',quality,mbps,fps:30,microphone:true},__dirname);
+    assert.equal(plan.rate,rate);
+    assert.equal(plan.window,true);
+    assert.equal(plan.minute,estimate(rate,{microphone:true},32e9).minute);
+    assert.equal(plan.fps,30);
+    assert.ok(plan.seconds>0);
+  }
+  await assert.rejects(recordingPlan('unused-window-helper',{source:'window:123'},__filename+'/missing'));
+  for(const crop of [undefined,{x:0,y:0,width:0.5,height:0.5}]){
+    await assert.rejects(recordingPlan('missing-screen-helper',{source:'monitor:1',crop},__dirname),{code:'ENOENT'});
+  }
+});

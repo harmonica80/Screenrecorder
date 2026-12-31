@@ -44,6 +44,20 @@ struct Options:Decodable {
     let microphone,systemAudio:Bool
     let microphoneName:String?
 }
+// A desktop-independent window may straddle displays with different Retina
+// scales. Use its on-screen frame and the display covering the largest area.
+// Never substitute a display capture for a missing window.
+func windowDisplay(_ frame:CGRect, _ displays:[CGRect]) -> Int? {
+    var best: Int?
+    var largest: CGFloat = 0
+    for (index,display) in displays.enumerated() {
+        let overlap=display.intersection(frame)
+        if overlap.isNull || overlap.isEmpty {continue}
+        let area=overlap.width*overlap.height
+        if area>largest {largest=area;best=index}
+    }
+    return best
+}
 final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataOutputSampleBufferDelegate {
     let q=DispatchQueue(label:"tw.shuwen.capture")
     let o:Options
@@ -215,7 +229,7 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
         q.async {self.stop()}
     }
     var stopping=false
-    var width=0,height=0,rate=0
+    var width=0,height=0,rate=0,originalWidth=0,originalHeight=0
     var timer:DispatchSourceTimer?
     var videoName:String {o.codec=="h265" ? "HEVC" : "H.264"}
     init(_ options:Options){
@@ -277,23 +291,39 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
     func start(inspect:Bool=false) async throws {
         let content=try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
         let filter:SCContentFilter
+        let size:CGSize
+        let factor:CGFloat
         if let d=content.displays.first(where:{"monitor:"+String($0.displayID)==o.source}) {
             filter=SCContentFilter(display:d,excludingWindows:[])
-        } else if let w=content.windows.first(where:{"window:"+String($0.windowID)==o.source}) {
+            size=filter.contentRect.size
+            factor=CGFloat(filter.pointPixelScale)
+        } else if o.source.hasPrefix("window:") {
+            guard let w=content.windows.first(where:{"window:"+String($0.windowID)==o.source}),
+                  let index=windowDisplay(w.frame,content.displays.map{$0.frame})
+            else {fail("選取的視窗已關閉或不在畫面上。請顯示視窗後重新選擇。")}
+            size=w.frame.size
+            let display=SCContentFilter(display:content.displays[index],excludingWindows:[])
+            factor=CGFloat(display.pointPixelScale)
             filter=SCContentFilter(desktopIndependentWindow:w)
         } else {fail("選擇的螢幕或視窗已不存在，請重新選擇。")}
-        let factor=CGFloat(filter.pointPixelScale)
         let cfg=SCStreamConfiguration()
-        let area=o.crop?.rect(filter.contentRect.size) ?? CGRect(origin:.zero,size:filter.contentRect.size)
-        guard area.width*factor>=16,area.height*factor>=16 else {fail("錄影範圍太小，請重新框選。")}
+        let area=o.crop?.rect(size) ?? CGRect(origin:.zero,size:size)
+        guard [size.width,size.height,area.width,area.height].allSatisfy({
+            let pixels=$0*factor
+            return pixels.isFinite && pixels>0 && pixels<CGFloat(Int32.max)
+        }) else {fail("視窗尺寸無效。請顯示視窗後重新選擇。")}
+        originalWidth=Int(size.width*factor)
+        originalHeight=Int(size.height*factor)
+        let w=Int(area.width*factor),h=Int(area.height*factor)
+        guard w>=16,h>=16 else {fail("錄影範圍太小，請重新框選。")}
         if o.crop != nil {cfg.sourceRect=area}
         if inspect {
-            dimensions(Int(area.width*factor),Int(area.height*factor))
-            send("plan",["originalWidth":Int(filter.contentRect.width*factor),"originalHeight":Int(filter.contentRect.height*factor),
-                "areaWidth":Int(area.width*factor),"areaHeight":Int(area.height*factor),"width":width,"height":height,"rate":rate])
+            dimensions(w,h)
+            send("plan",["originalWidth":originalWidth,"originalHeight":originalHeight,
+                "areaWidth":w,"areaHeight":h,"width":width,"height":height,"rate":rate])
             return
         }
-        try setup(Int(area.width*factor),Int(area.height*factor))
+        try setup(w,h)
         cfg.width=width;cfg.height=height;cfg.showsCursor=true
         cfg.pixelFormat=kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         cfg.minimumFrameInterval=CMTime(value:1,timescale:Int32(o.fps))
@@ -354,7 +384,7 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
             fail(writer.error?.localizedDescription ?? "無法寫入畫面。")
         }
         last=output;lastPTS=pts;needsRender=false;renderedSecond=stampSecond
-        if first {send("ready",["width":width,"height":height,"fps":o.fps,"mbps":rate,"encoder":"VideoToolbox "+videoName,"camera":o.camera != nil,"watermark":o.watermark != nil])}
+        if first {send("ready",["originalWidth":originalWidth,"originalHeight":originalHeight,"width":width,"height":height,"fps":o.fps,"mbps":rate,"encoder":"VideoToolbox "+videoName,"camera":o.camera != nil,"watermark":o.watermark != nil])}
     }
     func captureOutput(_ output:AVCaptureOutput,didOutput b:CMSampleBuffer,from connection:AVCaptureConnection){
         if testing {audio(b,1,0);return}
@@ -427,6 +457,12 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
     }
     // Exercise the actual encoder, Rust timebase and final mux without TCC access.
     func fixture() throws {
+        let displays=[CGRect(x:-1200,y:0,width:1200,height:900),CGRect(x:0,y:0,width:1440,height:900)]
+        precondition(windowDisplay(CGRect(x:-700,y:0,width:800,height:600),displays)==0)
+        precondition(windowDisplay(CGRect(x:-100,y:0,width:800,height:600),displays)==1)
+        precondition(windowDisplay(CGRect(x:1600,y:0,width:200,height:100),displays)==nil)
+        dimensions(1537,845)
+        precondition(width==1536 && height==844)
         let probe=Crop(x:0.25,y:0.25,width:0.5,height:0.5).rect(CGSize(width:1920,height:1080))
         precondition(probe==CGRect(x:480,y:270,width:960,height:540))
         try setup(320,180)
@@ -459,9 +495,9 @@ func nativeSources(_ kind:String) async throws {
     let content=try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
     var rows=[[String:String]]()
     let deadline=now()+6
-    func add(_ id:String,_ name:String,_ filter:SCContentFilter) async {
+    func add(_ id:String,_ name:String,_ filter:SCContentFilter,windowSize:CGSize?=nil) async {
         var row=["id":id,"name":name,"thumbnail":""]
-        let size=filter.contentRect.size
+        let size=windowSize ?? filter.contentRect.size
         if size.width>0 && size.height>0 && now()<deadline {
             let cfg=SCStreamConfiguration()
             let scale=min(400/size.width,250/size.height)
@@ -482,7 +518,7 @@ func nativeSources(_ kind:String) async throws {
     } else {
         for w in content.windows where w.windowLayer==0 && w.frame.width>1 && w.frame.height>1 {
             let title=[w.owningApplication?.applicationName,w.title].compactMap{$0}.filter{!$0.isEmpty}.joined(separator:" · ")
-            await add("window:\(w.windowID)",title.isEmpty ? "視窗 \(w.windowID)" : title,SCContentFilter(desktopIndependentWindow:w))
+            await add("window:\(w.windowID)",title.isEmpty ? "視窗 \(w.windowID)" : title,SCContentFilter(desktopIndependentWindow:w),windowSize:w.frame.size)
         }
     }
     send("sources",["sources":rows])

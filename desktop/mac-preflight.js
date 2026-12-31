@@ -16,9 +16,9 @@ function query(binary,mode,options={},onLevel=()=>{}){
       else if(data.event==='micLevel')onLevel(data);
       else response=data;
     });
-    child.once('close',code=>{
+    child.once('close',(code,signal)=>{
       clearTimeout(timer);
-      if(problem || code!==0 || (!response && mode!=='--mic-test'))reject(Error(problem||'無法讀取 Mac 裝置，請檢查系統權限。'));
+      if(problem || code!==0 || (!response && mode!=='--mic-test'))reject(Error(problem||`Mac ${mode} 未傳回有效資料（${signal||code}）。`));
       else resolve(response);
     });
     const {camera,watermark,...settings}=options;
@@ -33,7 +33,12 @@ function estimate(rate,options,free){
   return {minute:(final*60/1e6).toFixed(1),hour:(final*3600/1e9).toFixed(2),seconds};
 }
 async function recordingPlan(binary,options,folder){
-  const [p,disk]=await Promise.all([query(binary,'--inspect',options),statfs(folder)]);
+  // Window dimensions can change during countdown. Only the configured
+  // bitrate is needed for the disk check. Use the first frame for dimensions.
+  const plan=/^window:[1-9]\d*$/.test(options.source)
+    ? {window:true,rate:options.mbps ?? (options.quality==='high'?8:options.quality==='small'?2:4)}
+    : query(binary,'--inspect',options);
+  const [p,disk]=await Promise.all([plan,statfs(folder)]);
   const free=disk.bavail*disk.bsize;
   const {minute,hour,seconds}=estimate(p.rate,options,free);
   if(!Number.isFinite(seconds)||seconds<1)throw Error('可用磁碟空間不足，請更換錄影資料夾。');

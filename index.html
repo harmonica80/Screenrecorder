@@ -1311,7 +1311,7 @@
         storageInfo.hidden=false;
         showSpaceCard(spacePrefs.getItem('showMacSpace')!=='false',false);
         spaceLow=false;
-        spaceEl('spaceSize').textContent='原始 '+p.originalWidth+' × '+p.originalHeight+(p.cropped?' · 框選 '+p.areaWidth+' × '+p.areaHeight:'')+' → 輸出 '+p.width+' × '+p.height+' · '+p.fps+' fps';
+        spaceEl('spaceSize').textContent=p.window ? '視窗 · '+p.fps+' fps' : '原始 '+p.originalWidth+' × '+p.originalHeight+(p.cropped?' · 框選 '+p.areaWidth+' × '+p.areaHeight:'')+' → 輸出 '+p.width+' × '+p.height+' · '+p.fps+' fps';
         spaceEl('spaceFolder').textContent=spaceEl('spaceFolder').title=p.folder;
         spaceEl('spaceRate').textContent=p.rate+' Mbps 估算 · '+p.minute+' MB／分鐘 · '+p.hour+' GB／小時';
         spaceEl('spaceRate').title='已預留音訊暫存與封裝空間。實際時間依畫面、音訊格式及編碼器而異。';
@@ -3106,6 +3106,10 @@
       if(isMacAdvanced)renderSpace(prepared.storage,true);
       if (countdownToggle.checked && !await runCountdown()) return;
       const engine = await desktopRecorder.startRustRecording();
+      if(isMacAdvanced && prepared.storage?.window){
+        spaceEl('spaceSize').textContent='視窗 '+engine.originalWidth+' × '+engine.originalHeight+
+          ' → 輸出 '+engine.width+' × '+engine.height+' · '+engine.fps+' fps';
+      }
       rustRecording = true;
       mediaRecorder = null;
       recordingOutput = {format:nativeFormat,convert:false};
@@ -3344,13 +3348,13 @@
         }
 
         // 避免將瀏覽器的原生權限錯誤訊息直接用 recorderAlert() 強制彈出干擾使用者
-        const errMsg = err.message || '';
+        const errMsg = isMacAdvanced ? String(err.message || '').replace(/^Error invoking remote method '[^']+': (?:Error: )?/,'') : err.message || '';
         const isPermissionBug = errMsg.includes('系統音訊') || errMsg.includes('System Settings') || err.name === 'NotReadableError' || err.name === 'NotAllowedError';
 
         if (isMacAdvanced && isPermissionBug) {
           recorderAlert('無法開始錄影。請檢查「系統設定 → 隱私權與安全性」中的螢幕與系統音訊錄製、麥克風及相機權限，按 ⌘Q 結束後再開啟。\n' + errMsg);
         } else if (!isPermissionBug && err.name !== 'AbortError') {
-          recorderAlert("啟動錄影發生意外錯誤: " + errMsg);
+          recorderAlert(isMacAdvanced ? '無法開始錄影。' + errMsg : "啟動錄影發生意外錯誤: " + errMsg);
         }
 
         stopMediaTracks(); // 清理可能殘留的軌道

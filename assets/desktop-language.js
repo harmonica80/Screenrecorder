@@ -1,6 +1,10 @@
 (() => {
 // Keep Traditional Chinese as the source text. Each row: zh-CN, en, ja, ko.
 const messages = {
+  "視窗": ["窗口","Window","ウィンドウ","창"],
+  "選取的視窗已關閉或不在畫面上": ["所选窗口已关闭或不在屏幕上","The window is closed or off screen","ウィンドウが閉じているか画面外です","창이 닫혔거나 화면에 없습니다"],
+  "請顯示視窗後重新選擇": ["请显示窗口后重新选择","Show the window and select it again","ウィンドウを表示して選び直してください","창을 표시하고 다시 선택하세요"],
+  "視窗尺寸無效": ["窗口尺寸无效","Invalid window size","ウィンドウサイズが無効です","창 크기가 올바르지 않습니다"],
   "完全本地端運行，保護您的隱私": ["本地运行，保护隐私","Processed locally","ローカル処理でプライバシーを保護","기기에서만 처리"],
   "錄製設定": ["录制设置","Recording settings","録画設定","녹화 설정"],
   "自訂您的畫面、音訊與攝影機來源。": ["选择画面、音频和摄像头来源。","Choose screen, audio and camera sources.","画面、音声、カメラを選択します。","화면, 오디오 및 카메라를 선택하세요."],
