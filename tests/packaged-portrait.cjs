@@ -13,6 +13,22 @@ const assert=require('node:assert/strict');
     await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/index\.html/,{timeout:20000});
     await page.waitForLoadState('load');
     if(process.env.MAC_APP_EXE){
+      // The runner's preferred language can differ from the locale of the fixtures.
+      const initial = await page.evaluate(()=>desktopRecorderBridge.language.preference);
+      const selectLanguage = async code => {
+        await page.locator('#languagePicker > button').click();
+        await page.locator('[data-language="'+code+'"]').click();
+        await page.waitForFunction(v=>document.querySelector('[data-language="'+v+'"]').getAttribute('aria-pressed')==='true' &&
+          !document.querySelector('#languagePicker > button').disabled,code);
+      };
+      for(const [code,title] of Object.entries({en:'Screen Recorder Pro Advanced',ja:'画面録画ツール Pro 上級版',ko:'화면 녹화 도구 Pro 고급 버전','zh-CN':'屏幕录制工具 Pro 高级版','zh-TW':'螢幕錄影工具 Pro 進階版'})){
+        await selectLanguage(code);
+        assert.equal(await page.locator('html').getAttribute('lang'),code);
+        assert.equal(await page.locator('h1').textContent(),title);
+      }
+      // Keep the active page in zh-TW for the existing localized assertions.
+      await page.evaluate(code=>desktopRecorderBridge.setLanguage(code), initial);
+
       await assert.rejects(page.evaluate(()=>desktopRecorder.prepareRecording({engine:'browser',format:'mp4'})),/Rust/);
       // Reproduce the exact Electron failure through the real packaged IPC bridge.
       await app.evaluate(({desktopCapturer,systemPreferences})=>{
