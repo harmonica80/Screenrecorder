@@ -248,6 +248,26 @@
     #cameraSection { display: flex; flex-direction: column; gap: .5rem; }
 
   </style>
+<style>
+.editor-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:.65rem;margin-top:1rem}
+.editor-actions>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,108px),1fr));gap:.45rem;padding:.5rem;border-radius:12px;background:#f1f5f9}
+.editor-actions button{line-height:1.4;min-height:44px;font-weight:600;padding:.5rem}
+.editor-actions button[hidden]{display:none}
+#previewEditBtn,#splitAtPlayheadBtn,#splitVideoBtn,#advancedConvertBtn,#exportVolumeBtn{background:white;color:#254775;border:1px solid #bfd1e7}
+.editor-actions button:hover:not(:disabled){filter:brightness(.94)}
+#videoArea:has(+ #editorPanel:not(.hidden)){max-height:52vh;min-height:0}
+#captureNotice:not(:empty){padding:.65rem 1rem;background:#fff7e5;color:#784313;border-radius:12px;overflow-wrap:anywhere}
+.record-toolbar,.record-toolbar>div{flex-wrap:wrap;min-width:0;row-gap:.6rem}
+:focus-visible{outline:3px solid #0284c7;outline-offset:3px}
+@media(max-width:680px){
+  .record-toolbar,.record-toolbar>div{width:100%;justify-content:center;gap:.5rem}
+  .record-toolbar button,select,input:not([type=checkbox]),#editorPanel *{max-width:100%;min-width:0}
+  .record-toolbar button{white-space:normal;padding:.6rem}
+  main,main>*,#editorPanel,#videoArea{min-width:0;max-width:100%}
+  #editorPanel{overflow-wrap:anywhere}
+}
+</style>
+<style>@media(max-width:911px){html.desktop-mode main{grid-template-columns:minmax(0,1fr);padding:12px}}</style>
 </head>
 
 <body class="bg-slate-50 text-slate-800 font-sans min-h-screen flex flex-col m-0 p-0">
@@ -262,7 +282,7 @@
     </div>
     <div class="hidden md:flex items-center text-sm text-slate-500 gap-2 bg-slate-100 px-3 py-1.5 rounded-full">
       <i data-lucide="shield-check" class="w-4 h-4 text-emerald-500"></i>
-      完全本地端運行，保護您的隱私
+      錄影在本機處理，部分特效與剪輯工具需連網載入
     </div>
   </header>
 
@@ -345,7 +365,7 @@
         <div class="p-3.5 border border-violet-100 bg-violet-50/40 rounded-xl space-y-3">
           <div>
             <p class="font-medium text-sm text-slate-800">錄影快速鍵</p>
-            <p class="text-xs text-slate-500">點選欄位後，直接按下新的按鍵組合</p>
+            <p class="text-xs text-slate-500">開始和暫停可共用 F9。點選欄位即可改鍵。</p>
           </div>
           <div class="grid grid-cols-3 gap-2">
             <label class="text-xs text-slate-600">開始錄影
@@ -369,7 +389,7 @@
               <span class="block text-xs text-slate-500">預設顯示錄影日期與時間</span>
             </span>
             <span class="flex items-center gap-2">
-              <input id="watermarkToggle" type="checkbox" class="accent-cyan-600" checked>
+              <input id="watermarkToggle" type="checkbox" class="accent-cyan-600">
               <button id="watermarkPanelToggle" type="button" aria-expanded="true"
                 class="px-2.5 py-1.5 text-xs rounded-lg bg-white border border-cyan-200 text-cyan-700 hover:bg-cyan-100"
                 onclick="event.preventDefault(); event.stopPropagation();">收合</button>
@@ -570,9 +590,9 @@
               </label>
             </div>
             <label class="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
-              <input id="nameplateToggle" type="checkbox" class="accent-emerald-600" checked> 顯示姓名牌
+              <input id="nameplateToggle" type="checkbox" class="accent-emerald-600"> 顯示姓名牌
             </label>
-            <input id="nameplateText" value="述文老師｜數位教學講師" maxlength="50"
+            <input id="nameplateText" value="" placeholder="姓名牌文字" maxlength="50"
               class="w-full bg-white border border-slate-200 rounded-lg p-2 text-xs text-slate-700 disabled:opacity-50" aria-label="姓名牌文字">
             <div class="grid grid-cols-2 gap-2">
               <label class="text-xs text-slate-600">姓名牌樣式
@@ -735,7 +755,7 @@
           </div>
           <div>
             <p class="text-lg font-medium text-slate-300">畫面預覽區</p>
-            <p class="text-sm opacity-60 mt-1">點擊左側「開始擷取」以顯示您的螢幕畫面</p>
+            <p class="text-sm opacity-60 mt-1">按「開始擷取與錄製」選擇要錄製的畫面</p>
           </div>
         </div>
 
@@ -748,7 +768,7 @@
           <div id="webcamContainer">
             <video id="webcamVideo" autoplay muted playsinline></video>
             <canvas id="webcamEffectCanvas"></canvas>
-            <div id="webcamNameplate">述文老師｜數位教學講師</div>
+            <div id="webcamNameplate"></div>
           </div>
           <div id="watermarkPreview"></div>
         </div>
@@ -864,7 +884,8 @@
         </div>`);
     }
   </script>
-  <script src="assets/recording-preferences.js"></script>
+  <script src="assets/recorder-tools.js"></script>
+    <script src="assets/recording-preferences.js"></script>
   <script src="assets/editor-export.js"></script>
   <script src="assets/region-picker.js"></script>
   <script>
@@ -995,6 +1016,7 @@
     let mediaRecorder;
     let recordingMimeType = 'video/webm';
     let recordedChunks = [];
+        let recordedBytes=0;
     let screenStream = null;
     let cameraStream = null;
     let micStream = null;
@@ -1347,16 +1369,17 @@
       const [fps, mbps] = webModes[webControl('webMode').value] ||
         [Number(webControl('webFps').value), Math.min(50, Math.max(1, Math.round(Number(webControl('webRate').value) || 12)))];
       const direct = !cameraToggle.checked && !watermarkToggle.checked && displaySurfaceMode.value !== 'region' && !recordingRegion;
-      return { fps, mbps, direct };
+      const maxEdge=direct?Infinity:mbps<=6?1920:mbps<=12?2560:4096;
+            return {fps,mbps,direct,maxEdge};
     }
 
     function refreshWebProfile() {
       const p = webSession || webProfile();
       webControl('webCustom').hidden = webControl('webMode').value !== 'custom';
-      webControl('webEstimate').textContent = `原始解析度 · 目標 ${p.fps} fps · ${p.mbps} Mbps · 約 ${Math.round(p.mbps * 7.5)} MB／分鐘（不含音訊）`;
+      webControl('webEstimate').textContent = `${p.direct?"原始解析度":"合成長邊最多 "+p.maxEdge+" 像素"} · 目標 ${p.fps} fps · ${p.mbps} Mbps · 約 ${Math.round(p.mbps * 7.5)} MB／分鐘（不含音訊）`;
       webControl('webPath').textContent = p.direct
         ? '原始影像直錄 · 錄影期間無法加入攝影機或浮水印'
-        : '畫面合成 · 關閉攝影機與浮水印並使用完整畫面即可直錄';
+        : '畫面合成 · 請保持錄影分頁可見，以免背景限速造成畫面停頓。關閉攝影機與浮水印可使用全螢幕直錄。';
     }
 
     if (!desktopRecorder) {
@@ -1423,7 +1446,7 @@
         const measure = webSession.direct ? '預覽' : '合成';
         const reading = document.hidden && webSession.direct ? '背景預覽暫停量測' :
           Number.isFinite(fps) && fps >= 0 && now - then > 500 ? `${measure}約 ${Math.round(fps)} fps` : '量測中';
-        status.textContent = `${width || previewVideo.videoWidth} × ${height || previewVideo.videoHeight} · ${isPaused ? '已暫停' : reading}`;
+        status.textContent = `${width || previewVideo.videoWidth} × ${height || previewVideo.videoHeight} · ${isPaused ? '已暫停' : reading} · ${webSession.mbps} Mbps（目標） · 已收到 ${formatFileSize(recordedBytes)}`;
         last = current;
         then = now;
       }
@@ -1606,7 +1629,8 @@
       if (!cameraToggle.checked && !collapsed) {
         cameraPanelToggle.click();
       }
-      cameraPanelToggle.disabled = !cameraToggle.checked;
+      cameraVisibilityBtn.disabled = !cameraToggle.checked;
+            cameraPanelToggle.disabled = !cameraToggle.checked;
       cameraPanelToggle.classList.toggle('opacity-50', !cameraToggle.checked);
       cameraPositionPresets.classList.toggle('is-visible', cameraToggle.checked);
     }
@@ -1697,6 +1721,8 @@
     }
     backgroundEffectSelect.addEventListener('change', applyBackgroundEffect);
     segmentationQualitySelect.addEventListener('change', () => {
+            qualitySegmentationFailed=false;
+            rvmMattingFailed=false;
       window.recordingPreferences.storage.setItem('screenRecorderSegmentationQuality', segmentationQualitySelect.value);
       if (backgroundEffectSelect.value !== 'none') startSegmentationLoop();
     });
@@ -1889,7 +1915,7 @@
     }
 
     async function updateSegmentation() {
-      if (backgroundEffectSelect.value === 'none' || !selfieSegmentation || isSegmenting || webcamVideo.readyState < 2) return;
+      if (backgroundEffectSelect.value === 'none' || isSegmenting || webcamVideo.readyState < 2) return;
       isSegmenting = true;
       const generation = segmentationGeneration;
       try {
@@ -1940,12 +1966,14 @@
           }
           if (generation !== segmentationGeneration || backgroundEffectSelect.value === 'none') return;
           legacyRequestGeneration = generation;
-          await selfieSegmentation.send({ image: snapshot.frame });
+          if(!selfieSegmentation){recorderTools.notice('人像模型未載入，暫時顯示原始畫面。');webcamVideo.style.visibility='visible';webcamEffectCanvas.style.display='none';return}
+                    await selfieSegmentation.send({ image: snapshot.frame });
           return;
         }
 
         legacyRequestGeneration = generation;
-        await selfieSegmentation.send({ image: webcamVideo });
+        if(!selfieSegmentation){recorderTools.notice('人像模型未載入，暫時顯示原始畫面。');webcamVideo.style.visibility='visible';webcamEffectCanvas.style.display='none';return}
+                    await selfieSegmentation.send({ image: webcamVideo });
       } catch (error) {
         console.warn('人像分割處理失敗，暫時回復原始畫面：', error);
         if (generation === segmentationGeneration) {
@@ -2132,18 +2160,31 @@
       cameraQualityStatus.textContent = `${settings.width} × ${settings.height}／${fps}`;
     }
 
-    async function startCameraPreview(resetPosition = false) {
-      try {
-        if (cameraStream) cameraStream.getTracks().forEach(track => track.stop());
-        const selectedCameraId = cameraDeviceSelect.value;
-        cameraStream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            ...getCameraConstraints(),
-            ...(selectedCameraId && { deviceId: { exact: selectedCameraId } })
-          }
-        });
-        webcamVideo.srcObject = cameraStream;
+    let cameraRequest = 0;
+        async function startCameraPreview(resetPosition = false) {
+            const request = ++cameraRequest;
+            const previous = cameraStream;
+            try {
+                const id = cameraDeviceSelect.value;
+                const open = device => navigator.mediaDevices.getUserMedia({video:{
+                    ...getCameraConstraints(), ...(device && {deviceId:{exact:device}})
+                }});
+                let stream;
+                try { stream = await open(id) }
+                catch (error) {
+                    if (!id || request !== cameraRequest || !['NotFoundError','OverconstrainedError'].includes(error.name)) throw error;
+                    stream = await open('');
+                    if (request === cameraRequest) cameraDeviceSelect.value = '';
+                }
+                if (request !== cameraRequest || !cameraToggle.checked) {
+                    stream.getTracks().forEach(track => track.stop());
+                    return false;
+                }
+                previous?.getTracks().forEach(track => track.stop());
+                cameraStream = stream;
+                webcamVideo.srcObject = cameraStream;
         await webcamVideo.play().catch(() => {});
+                if(request !== cameraRequest)return false;
         updateCameraQualityStatus();
         webcamEffectCanvas.width = 0;
         webcamEffectCanvas.height = 0;
@@ -2168,7 +2209,13 @@
         await refreshMediaDevices();
         return true;
       } catch (error) {
-        console.error('無法開啟攝影機預覽：', error);
+        if(request !== cameraRequest)return false;
+                if(previous?.active && previous===cameraStream){
+                    cameraDeviceSelect.value=previous.getVideoTracks()[0]?.getSettings().deviceId || '';
+                    recorderTools.notice('無法切換攝影機，已保留原裝置。');
+                    return false;
+                }
+                console.error('無法開啟攝影機預覽：', error);
         cameraToggle.checked = false;
         syncDeviceSelectStates();
         stopCameraPreview();
@@ -2178,6 +2225,7 @@
     }
 
     function stopCameraPreview() {
+            ++cameraRequest;
       stopSegmentationLoop();
       if (cameraStream) cameraStream.getTracks().forEach(track => track.stop());
       cameraStream = null;
@@ -2318,6 +2366,7 @@
     }
 
     function setUIState(state) {
+            editorVideoInput.disabled=!['ready','finished'].includes(state);
       if (desktopRecorder) desktopRecorder.setRecordingIndicator(
         state === 'recording' || state === 'paused' ? state : 'idle'
       ).catch(error => console.warn('工作列錄影提示更新失敗', error));
@@ -2433,8 +2482,10 @@
       // 以螢幕畫面作為基準解析度
       // 錄影開始後固定畫布尺寸，避免來源或浮動攝影機尺寸變化時重新建立影像緩衝區而抖動。
       if (!canvasVideoTrack && previewVideo.videoWidth > 0) {
-        const width = recordingRegion?.width || Math.max(2, Math.floor(previewVideo.videoWidth / 2) * 2);
-        const height = recordingRegion?.height || Math.max(2, Math.floor(previewVideo.videoHeight / 2) * 2);
+        const w=recordingRegion?.width||previewVideo.videoWidth,h=recordingRegion?.height||previewVideo.videoHeight;
+                const scale=Math.min(1,(webSession?.maxEdge||Infinity)/Math.max(w,h));
+                const width=Math.max(2,Math.floor(w*scale/2)*2);
+                const height=Math.max(2,Math.floor(h*scale/2)*2);
         if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
       }
 
@@ -2582,7 +2633,13 @@
     });
 
     // 啟動錄製流程
-    async function startRecording() {
+    let startingSession=false;
+        async function startRecording() {
+            if(startingSession)return;
+            startingSession=true;
+            try { await startRecordingImpl() } finally {startingSession=false}
+        }
+        async function startRecordingImpl() {
       if (editorExportBusy || isPreparing || desktopFinalizing || (mediaRecorder && mediaRecorder.state !== 'inactive')) return;
       try {
         recordedChunks = [];
@@ -2598,6 +2655,7 @@
         setUIState('preparing');
         if (!desktopRecorder) {
           webSession = webProfile();
+                recordedBytes=0;
           lockWebSettings(true);
           refreshWebProfile();
         }
@@ -2616,7 +2674,13 @@
           canceledError.name = 'AbortError';
           throw canceledError;
         }
-        screenStream = await navigator.mediaDevices.getDisplayMedia(displayMediaOptions);
+        recorderTools.notice('');
+                screenStream = await navigator.mediaDevices.getDisplayMedia(displayMediaOptions);
+                if(!isPreparing){stopMediaTracks();return}
+                const systemTrack=screenStream.getAudioTracks().find(t=>t.readyState==='live');
+                if(sysAudioToggle.checked && !systemTrack && !confirm('沒有收到分享音訊。按「確定」繼續錄製，或按「取消」重新選擇來源並勾選分享音訊。')){
+                    cancelPendingOrActiveRecording();return;
+                }
         previewVideo.srcObject = screenStream;
         if (desktopRecorder && displaySurfaceMode.value === 'region') {
           await previewVideo.play();
@@ -2640,21 +2704,29 @@
           webcamContainer.style.display = 'none';
         }
 
-        // 3. 獲取麥克風音訊 (如果開啟)
+        if(!isPreparing)return;
+                // 3. 獲取麥克風音訊 (如果開啟)
         if (micToggle.checked) {
           try {
             const selectedMicId = micDeviceSelect.value;
-            micStream = await navigator.mediaDevices.getUserMedia({
-              audio: selectedMicId ? { deviceId: { exact: selectedMicId } } : true
-            });
+            micStream = await navigator.mediaDevices.getUserMedia({audio:selectedMicId?{deviceId:{ideal:selectedMicId}}:true});
+                        if(!isPreparing){stopMediaTracks();return}
+                        micDeviceSelect.value=micStream.getAudioTracks()[0]?.getSettings().deviceId || '';
             await refreshMediaDevices();
           } catch (e) {
             alert("無法存取麥克風，將略過麥克風錄音。");
             micToggle.checked = false;
+                        syncDeviceSelectStates();
           }
         }
 
-        // 4. 音訊混合 (Web Audio API)
+        if(!isPreparing){stopMediaTracks();return}
+                const micTrack=micStream?.getAudioTracks()[0];
+                const describe=t=>t?.readyState==='live' ? (t.muted?'暫無訊號':'已連接'):'未連接';
+                const audioStatus=()=>recorderTools.notice('分享音訊 '+describe(systemTrack)+'　麥克風 '+describe(micTrack));
+                for(const track of [systemTrack,micTrack])for(const event of ['mute','unmute','ended'])track?.addEventListener(event,audioStatus);
+                audioStatus();
+                // 4. 音訊混合 (Web Audio API)
         audioContext = new (window.AudioContext || window.webkitAudioContext)();
         if (audioContext.state === 'suspended') {
           await audioContext.resume().catch(e => console.warn('AudioContext resume warn:', e));
@@ -2676,13 +2748,11 @@
 
         // 5. 畫面混合 ( Canvas.captureStream )
         // 等待影片元資料載入以確保寬高正確
-        await new Promise(resolve => {
-          if (previewVideo.readyState >= 1) {
-            resolve();
-          } else {
-            previewVideo.onloadedmetadata = () => resolve();
-          }
-        });
+        if(previewVideo.readyState<1)await new Promise((resolve,reject)=>{
+                    const timer=setTimeout(()=>{previewVideo.onloadedmetadata=null;reject(Error('讀取畫面逾時，請重新選擇來源。'))},10000);
+                    previewVideo.onloadedmetadata=()=>{clearTimeout(timer);previewVideo.onloadedmetadata=null;resolve()};
+                });
+                if(!isPreparing)return;
 
         let videoTrack = screenStream.getVideoTracks()[0];
         if (!webSession?.direct) {
@@ -2738,6 +2808,7 @@
           if (!e.data.size) return;
           if (!desktopRecorder) {
             recordedChunks.push(e.data);
+                        recordedBytes+=e.data.size;
             return;
           }
           desktopWriteQueue = desktopWriteQueue.then(async () => {
@@ -2751,11 +2822,25 @@
           });
         };
 
-        mediaRecorder.onstop = exportVideo;
+        mediaRecorder.onstop = async () => {
+                    if(isRecording)stopRecording();
+                    stopMediaTracks();
+                    try{
+                        if(!recordedChunks.some(chunk=>chunk.size) || (recordingMimeType.includes('mp4') && recordedBytes<128))throw Error('尚未收到有效影格，請稍候幾秒再停止錄影。');
+                        await exportVideo();
+                        setUIState('finished');
+                    }catch(error){
+                        setUIState('ready');
+                        recorderTools.notice('錄影未完成。'+error.message);
+                    }finally{
+                        desktopFinalizing=false;
+                        editorVideoInput.disabled=startBtn.disabled=newRecordBtn.disabled=stopBtn.disabled=false;
+                    }
+                };
 
         if (countdownToggle.checked) {
           const shouldStart = await runCountdown();
-          if (!shouldStart) return;
+          if (!shouldStart || !isPreparing) return;
         }
 
         isPreparing = false;
@@ -2785,7 +2870,8 @@
         const errMsg = err.message || '';
         const isPermissionBug = errMsg.includes('系統音訊') || errMsg.includes('System Settings') || err.name === 'NotReadableError' || err.name === 'NotAllowedError';
 
-        if (!isPermissionBug && err.name !== 'AbortError') {
+        if(isPermissionBug)recorderTools.notice(err.name==='NotAllowedError'?'未分享畫面。若未自行取消，請檢查瀏覽器及系統權限。':'無法讀取畫面，請檢查系統擷取權限或重新選擇來源。');
+                if (!isPermissionBug && err.name !== 'AbortError') {
           alert("啟動錄影發生意外錯誤: " + errMsg);
         }
 
@@ -2796,6 +2882,7 @@
 
     // 清理所有 MediaTracks
     function stopMediaTracks() {
+            ++cameraRequest;
       if (webSession) {
         clearInterval(statsTimer);
         webControl('webStats').textContent = '';
@@ -2858,6 +2945,9 @@
     }
 
     function stopRecording() {
+            if(desktopFinalizing || !mediaRecorder)return;
+            desktopFinalizing=true;
+            recorderTools.notice('');
       if (desktopRecorder) desktopRecorder.setRecordingIndicator('idle').catch(() => {});
       if (!isPaused && lastResumeTime) totalRecordedTime += Date.now() - lastResumeTime;
       recordedDurationSeconds = Math.max(0.1, totalRecordedTime / 1000);
@@ -2866,16 +2956,14 @@
       clearInterval(timerInterval);
 
       if (mediaRecorder && mediaRecorder.state !== 'inactive') {
-        mediaRecorder.stop();
-      }
-      stopMediaTracks();
-      if (desktopRecorder) {
-        desktopFinalizing = true;
+                if(!recordedBytes)try{mediaRecorder.requestData()}catch{}
+                mediaRecorder.stop();
+            }
         startBtn.disabled = true;
         newRecordBtn.disabled = true;
         stopBtn.disabled = true;
         statusText.textContent = '正在完成影片儲存…';
-      } else setUIState('finished');
+      
     }
 
     async function exportVideo() {
@@ -2922,6 +3010,7 @@
       }
 
       const blob = new Blob(recordedChunks, { type: mimeType });
+            recordedChunks=[];
       const url = URL.createObjectURL(blob);
       recordingDownloadBlob = blob;
 
@@ -3054,7 +3143,7 @@
         await writable.close();
         return true;
       } catch (error) {
-        if (error?.name === 'AbortError') return true;
+        if (error?.name === 'AbortError') return null;
         console.warn('無法使用上次的影片儲存位置，改用瀏覽器下載：', error);
         return false;
       }
@@ -3072,7 +3161,9 @@
     async function downloadCurrentRecording() {
       if (!recordingDownloadBlob) return;
       const fileName = downloadLink.download || `screen-recording.${recordingMimeType.includes('mp4') ? 'mp4' : 'webm'}`;
-      if (!await saveVideoWithRememberedLocation(recordingDownloadBlob, fileName)) {
+      const result=await saveVideoWithRememberedLocation(recordingDownloadBlob,fileName);
+            if(result===null)return false;
+            if (!result) {
         triggerBrowserDownload(recordingDownloadBlob, fileName);
       }
     }
@@ -3088,10 +3179,21 @@
       await downloadCurrentRecording();
     });
 
-    function prepareEditorVideo(url, fallbackDuration = 0, sourceMimeType = 'video/webm', sourceBlob = null) {
-      const loadGeneration = ++editorLoadGeneration;
+    let editorSession=new AbortController();
+        function releaseEditorSource(){
+            editorSession.abort();
+            editorSession=new AbortController();
+            ++editorLoadGeneration;
+            if(editorSourceUrl.startsWith('blob:'))URL.revokeObjectURL(editorSourceUrl);
+            editorSourceUrl='';
+            editorSourceBlob=null;
+        }
+        function prepareEditorVideo(url, fallbackDuration = 0, sourceMimeType = 'video/webm', sourceBlob = null) {
+      releaseEditorSource();
+            const loadGeneration = editorLoadGeneration;
+            const signal=editorSession.signal;
       editorSourceUrl = url;
-      editorSourceMimeType = sourceMimeType || 'video/webm';
+      editorSourceMimeType = sourceMimeType || (/\.mp4$/i.test(sourceBlob?.name) ? 'video/mp4' : /\.mkv$/i.test(sourceBlob?.name) ? 'video/x-matroska' : 'video/webm');
       editorSourceBlob = sourceBlob;
       const timelineContext = timelineCanvas.getContext('2d');
       timelineContext.clearRect(0, 0, timelineCanvas.width, timelineCanvas.height);
@@ -3101,12 +3203,13 @@
       waveformStatus.hidden = false;
       waveformBuildGeneration = -1;
       initializeVolumeEnvelope();
-      buildAudioWaveform(loadGeneration, url).catch(error => console.warn('音訊波形建立失敗：', error));
+      
       playbackVideo.classList.remove('hidden');
       videoPlaceholder.classList.add('hidden');
       previewContainer.classList.add('hidden');
       editorPanel.classList.remove('hidden');
-      splitDownloads.innerHTML = '';
+      splitDownloads.querySelectorAll('a[href^="blob:"]').forEach(a=>URL.revokeObjectURL(a.href));
+            splitDownloads.innerHTML = '';
       editorStatus.textContent = '正在讀取影片資訊…';
       recordedDurationSeconds = fallbackDuration;
       editorVideoDuration = 0;
@@ -3119,6 +3222,7 @@
         editorVideoDuration = metadataDuration || recordedDurationSeconds;
         if (!editorVideoDuration) return;
         editorInitialized = true;
+                buildAudioWaveform(loadGeneration,url).catch(error=>console.warn(error));
         editorDuration.textContent = `片長：${editorVideoDuration.toFixed(1)} 秒`;
         editStartInput.value = formatEditorTime(0);
         editEndInput.value = formatEditorTime(editorVideoDuration);
@@ -3131,17 +3235,17 @@
       };
       // 錄影完成時已有可靠的實際錄影秒數，先立即建立可操作時間軸。
       if (fallbackDuration > 0) setEditorDuration();
-      playbackVideo.addEventListener('loadedmetadata', setEditorDuration, { once: true });
+      playbackVideo.addEventListener('loadedmetadata', setEditorDuration, { once: true, signal });
       playbackVideo.addEventListener('loadeddata', async () => {
         if (loadGeneration !== editorLoadGeneration) return;
         const firstFrameTime = Math.min(0.05, Math.max(0, (playbackVideo.duration || editorVideoDuration) - 0.01));
-        if (firstFrameTime > 0) await seekPlayback(firstFrameTime);
+        if (firstFrameTime > 0 && !editorExportBusy) await seekPlayback(firstFrameTime).catch(()=>{});
         if (loadGeneration !== editorLoadGeneration) return;
         if ('requestVideoFrameCallback' in playbackVideo) {
-          await new Promise(resolve => playbackVideo.requestVideoFrameCallback(resolve));
+          await new Promise(resolve => {setTimeout(resolve,500);playbackVideo.requestVideoFrameCallback(resolve)});
         }
         await buildTimelineThumbnails(loadGeneration, url).catch(error => console.warn('時間軸縮圖建立失敗：', error));
-      }, { once: true });
+      }, { once: true, signal });
       let durationRecovered = false;
       playbackVideo.addEventListener('durationchange', () => {
         if (loadGeneration !== editorLoadGeneration) return;
@@ -3155,7 +3259,7 @@
         timelineTicks.innerHTML = Array.from({ length: 6 }, (_, index) => `<span>${formatTimelineTime(editorVideoDuration * index / 5)}</span>`).join('');
         updateTimelineSelection();
         buildTimelineThumbnails(loadGeneration, url).catch(error => console.warn('時間軸縮圖建立失敗：', error));
-      });
+      }, {signal});
       // 先完成事件綁定，再載入來源，避免短影片太快觸發事件而漏接。
       playbackVideo.src = url;
       playbackVideo.preload = 'auto';
@@ -3168,6 +3272,11 @@
 
     editorVideoInput.addEventListener('change', () => {
       const file = editorVideoInput.files?.[0];
+            editorVideoInput.value='';
+            if(!file || isPreparing || isRecording || desktopFinalizing || editorExportBusy)return;
+            if(recordingDownloadBlob && !confirm('載入其他影片會移除目前錄影。已儲存並要繼續嗎？'))return;
+            recordingDownloadBlob=null;
+            recordedChunks=[];
       if (!file) return;
       const url = URL.createObjectURL(file);
       prepareEditorVideo(url, 0, file.type, file);
@@ -3251,9 +3360,20 @@
       thumbnailVideo.preload = 'auto';
       let timelineCompleted = false;
       try {
-        await new Promise((resolve, reject) => {
-          thumbnailVideo.addEventListener('loadeddata', resolve, { once: true });
-          thumbnailVideo.addEventListener('error', () => reject(new Error('無法讀取影片縮圖。')), { once: true });
+        await new Promise((resolve,reject)=>{
+                    const signal=editorSession.signal;
+                    const timeout=setTimeout(fail,10000);
+                    function finish(){
+                        clearTimeout(timeout);
+                        signal.removeEventListener('abort',fail);
+                        thumbnailVideo.removeEventListener('error',fail);
+                        thumbnailVideo.removeEventListener('loadeddata',ready);
+                    }
+                    function ready(){finish();resolve()}
+                    function fail(){finish();reject(Error('無法讀取影片縮圖。'))}
+                    signal.addEventListener('abort',fail);
+                    thumbnailVideo.addEventListener('loadeddata',ready);
+                    thumbnailVideo.addEventListener('error',fail);
           thumbnailVideo.src = sourceUrl;
           thumbnailVideo.load();
         });
@@ -3308,25 +3428,28 @@
       });
     }
 
-    function seekVideoElement(video, time) {
-      return new Promise(resolve => {
-        if (Math.abs(video.currentTime - time) < 0.02 && video.readyState >= 2) return resolve();
-        video.addEventListener('seeked', resolve, { once: true });
-        video.currentTime = time;
-      });
-    }
+    function seekVideoElement(video,time){return recorderTools.seek(video,time,editorSession.signal)}
 
     async function buildAudioWaveform(loadGeneration, sourceUrl) {
       if (loadGeneration !== editorLoadGeneration || waveformBuildGeneration === loadGeneration) return;
       waveformBuildGeneration = loadGeneration;
       let decodeContext;
       try {
-        const response = await fetch(sourceUrl);
-        const arrayBuffer = await response.arrayBuffer();
+        const skip=()=>{waveformStatus.textContent='大型影片略過波形分析，仍可剪輯。'};
+                const limit=128*1024*1024;
+                if(editorVideoDuration>900 || editorSourceBlob?.size>limit)return skip();
+                const response=await fetch(sourceUrl,{signal:editorSession.signal});
+                const bytes=editorSourceBlob?.size || Number(response.headers.get('Content-Length'));
+                if(!response.ok || !bytes || bytes>limit){
+                    response.body?.cancel().catch(()=>{});
+                    if(loadGeneration===editorLoadGeneration)skip();
+                    return;
+                }
+                const arrayBuffer=await response.arrayBuffer();
         if (loadGeneration !== editorLoadGeneration) return;
         const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-        decodeContext = new AudioContextClass();
-        const audioBuffer = await decodeContext.decodeAudioData(arrayBuffer.slice(0));
+        decodeContext = new AudioContextClass({sampleRate:12000});
+                const audioBuffer = await decodeContext.decodeAudioData(arrayBuffer);
         if (loadGeneration !== editorLoadGeneration) return;
 
         const cssWidth = Math.max(320, timelineTrack.clientWidth);
@@ -3378,14 +3501,7 @@
       }
     }
 
-    function seekPlayback(time) {
-      return new Promise(resolve => {
-        if (Math.abs(playbackVideo.currentTime - time) < 0.02) return resolve();
-        const done = () => { playbackVideo.removeEventListener('seeked', done); resolve(); };
-        playbackVideo.addEventListener('seeked', done);
-        playbackVideo.currentTime = time;
-      });
-    }
+    function seekPlayback(time){return seekVideoElement(playbackVideo,time)}
 
     function initializeVolumeEnvelope() {
       volumeEnvelopePoints = [
@@ -3508,7 +3624,7 @@
     }
 
     async function fetchAsBlobUrl(url, mimeType, progressLabel = '') {
-      const response = await fetch(url);
+      const response = await fetch(url,{signal:exportAbort?.signal});
       if (!response.ok) throw new Error(`無法下載快速輸出核心（HTTP ${response.status}）。`);
       const total = Number(response.headers.get('content-length')) || 0;
       if (!response.body || !total) return URL.createObjectURL(new Blob([await response.arrayBuffer()], { type: mimeType }));
@@ -3529,6 +3645,7 @@
       if (fastFfmpeg?.loaded) return fastFfmpeg;
       editorStatus.textContent = '正在載入快速輸出引擎（首次約 31 MB）…';
       await loadExternalScriptOnce('assets/ffmpeg/ffmpeg.js', 'FFmpegWASM');
+      checkExport();
       const { FFmpeg } = window.FFmpegWASM;
       fastFfmpeg = new FFmpeg();
       fastFfmpeg.on('progress', ({ progress }) => {
@@ -3541,6 +3658,7 @@
         };
       }
       editorStatus.textContent = '正在啟動快速輸出引擎…';
+      checkExport();
       const loadPromise = fastFfmpeg.load({
         classWorkerURL: new URL('assets/ffmpeg/worker.js', window.location.href).href,
         coreURL: new URL('assets/ffmpeg/ffmpeg-core-esm.js', window.location.href).href,
@@ -3552,7 +3670,7 @@
           new Promise((_, reject) => setTimeout(() => reject(new Error('快速輸出核心載入逾時，請檢查網路後重試。')), 120000))
         ]);
       } catch (error) {
-        fastFfmpeg.terminate();
+        fastFfmpeg?.terminate();
         fastFfmpeg = null;
         throw error;
       }
@@ -3579,7 +3697,9 @@
     }
 
     async function renderFastClip(start, end, label, useVolumeEnvelope = false) {
-      const ffmpeg = await getFastFfmpeg();
+      checkExport();
+            const ffmpeg = await getFastFfmpeg();
+            checkExport();
       const isMp4 = /mp4|quicktime|m4v/i.test(editorSourceMimeType);
       const extension = isMp4 ? 'mp4' : 'webm';
       const jobId = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -3679,7 +3799,8 @@
           recorder.start(250);
           playbackVideo.play().catch(reject);
           timer = setInterval(() => {
-            if (recorder.state === 'inactive') return;
+            if(exportCancelled){reject(Error('輸出已取消。'));return}
+                        if (recorder.state === 'inactive') return;
             if (playbackVideo.error) reject(new Error('讀取來源影片失敗。'));
             else if (playbackVideo.ended || playbackVideo.currentTime >= end) recorder.stop();
             else if (playbackVideo.paused) reject(new Error('影片播放中斷，請重新輸出。'));
@@ -3705,6 +3826,7 @@
     }
 
     function addEditorDownload(result) {
+            checkExport();
       if (result.desktopFile) {
         const button = document.createElement('button');
         button.type = 'button';
@@ -3724,7 +3846,7 @@
       link.addEventListener('click', async event => {
         if (!window.showSaveFilePicker) return;
         event.preventDefault();
-        if (!await saveVideoWithRememberedLocation(result.blob, link.download)) {
+        if (await saveVideoWithRememberedLocation(result.blob, link.download)===false) {
           triggerBrowserDownload(result.blob, link.download);
         }
       });
@@ -3811,20 +3933,43 @@
       if (!desktopRecorder) updateExportInfo();
       splitVideoBtn.click();
     });
-    let editorDisabledStates = [];
+    const cancelExport=document.createElement('button');
+        cancelExport.type='button';
+        cancelExport.textContent='取消輸出';
+        cancelExport.className='mt-3 px-3 py-2 rounded-lg border text-sm';
+        cancelExport.hidden=true;
+        editorStatus.before(cancelExport);
+        let exportCancelled=false,exportAbort=null;
+        function checkExport(){if(exportCancelled)throw Error('輸出已取消。')}
+        cancelExport.onclick=()=>{
+            if(!editorExportBusy)return;
+            exportCancelled=true;
+            exportAbort?.abort();
+            cancelExport.disabled=true;
+            editorStatus.textContent='正在取消輸出…';
+            if(fastFfmpeg){fastFfmpeg.terminate();fastFfmpeg=null}
+            playbackVideo.pause();
+        };
+        let editorDisabledStates = [];
     function beginEditorExport() {
       if (editorExportBusy || isRecording || isPreparing || desktopFinalizing) return false;
       editorExportBusy = true;
       playbackVideo.pause();
       editorDisabledStates = [...editorPanel.querySelectorAll('button,input,select'), editorVideoInput, startBtn, newRecordBtn].map(control => [control, control.disabled]);
       for (const [control] of editorDisabledStates) control.disabled = true;
-      waveformTrack.style.pointerEvents = 'none';
+      exportCancelled=false;
+            exportAbort=new AbortController();
+            cancelExport.hidden=false;
+            cancelExport.disabled=false;
+            waveformTrack.style.pointerEvents = 'none';
       timelineTrack.style.pointerEvents = 'none';
       return true;
     }
     function endEditorExport() {
       editorExportBusy = false;
-      for (const [control, disabled] of editorDisabledStates) control.disabled = disabled;
+      cancelExport.hidden=true;
+            if(exportCancelled)editorStatus.textContent='輸出已取消。';
+            for (const [control, disabled] of editorDisabledStates) control.disabled = disabled;
       waveformTrack.style.pointerEvents = '';
       timelineTrack.style.pointerEvents = '';
     }
@@ -3847,7 +3992,8 @@
         if (!Number.isFinite(split) || split <= 0 || split >= duration) throw new Error('分割時間必須位於影片中間。');
         splitVideoBtn.disabled = true;
         editorStatus.textContent = '正在輸出兩段影片，請稍候…';
-        splitDownloads.innerHTML = '';
+        splitDownloads.querySelectorAll('a[href^="blob:"]').forEach(a=>URL.revokeObjectURL(a.href));
+            splitDownloads.innerHTML = '';
         addEditorDownload(await renderClip(0, split, '第1段', true));
         addEditorDownload(await renderClip(split, duration, '第2段', true));
         editorStatus.textContent = desktopRecorder ? '分割與音量調整完成，兩段影片已分別儲存。' : '分割與音量調整完成，可以分別下載兩段影片。';
@@ -3867,6 +4013,7 @@
     });
 
     function clearFinishedRecording() {
+            releaseEditorSource();
       recordingStartedAt = null;
       updateWatermarkPreview();
       playbackVideo.pause();
@@ -3882,7 +4029,8 @@
       recordedChunks = [];
       videoArea.classList.remove('border-emerald-400');
       editorPanel.classList.add('hidden');
-      splitDownloads.innerHTML = '';
+      splitDownloads.querySelectorAll('a[href^="blob:"]').forEach(a=>URL.revokeObjectURL(a.href));
+            splitDownloads.innerHTML = '';
     }
 
     async function beginNextRecording() {
@@ -3897,7 +4045,7 @@
         const shouldDownload = confirm(
           '目前已有錄製完成的影片。\n\n按「確定」：先下載目前影片，再開始新的錄影。\n按「取消」：不下載目前影片，直接開始新的錄影。'
         );
-        if (shouldDownload) await downloadCurrentRecording();
+        if (shouldDownload && await downloadCurrentRecording()===false)return;
         clearFinishedRecording();
       }
       await startRecording();
@@ -3905,7 +4053,7 @@
 
     if (!desktopRecorder) {
       window.addEventListener('beforeunload', event => {
-        if (!recordingDownloadBlob) return;
+        if (!recordingDownloadBlob && !isRecording && !desktopFinalizing) return;
         event.preventDefault();
         event.returnValue = '請確認錄影影片是否已下載儲存';
       });
