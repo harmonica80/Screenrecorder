@@ -417,8 +417,17 @@ fn encoder(config:&Config,input:(u32,u32),output:(u32,u32))->(String,&'static st
                 };
                 let result=probe.args(["-vf",&filter,"-b:v",&rate,"-pix_fmt",pixel,
                     "-g",&(config.fps*2).to_string(),"-f","null","-"])
-                    .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-                if result.is_ok_and(|status|status.success()){return (name.into(),pixel)}
+                    .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+                if let Ok(mut child)=result {
+                    let until=Instant::now()+Duration::from_secs(3);
+                    loop {
+                        match child.try_wait(){
+                            Ok(Some(status))=>{if status.success(){return (name.into(),pixel)} break},
+                            Ok(None) if Instant::now()<until=>thread::sleep(Duration::from_millis(40)),
+                            _=>{let _=child.kill();let _=child.wait();break}
+                        }
+                    }
+                }
             }
         }
     }
@@ -921,7 +930,7 @@ fn record(mut config: Config) -> Result<()> {
     if let Some(error) = failure.lock().unwrap().as_ref() {
         emit(json!({"event":"warning","message":error}));
     }
-    fs::remove_dir_all(&work)?;
+    if let Err(err)=fs::remove_dir_all(&work){eprintln!("Temporary files retained: {err}");}
     emit(
         json!({"event":"finished","seconds":duration,"bytesWritten":fs::metadata(&config.output)?.len()}),
     );

@@ -21,6 +21,13 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { createUniqueRecording, readSettings, writeSettings, serveRecording } = require('./recording-files');
 const playableRecordings = new Map();
+function playbackToken(filePath){
+  for(const [key,value] of playableRecordings)if(value===filePath)playableRecordings.delete(key);
+  while(playableRecordings.size>=128)playableRecordings.delete(playableRecordings.keys().next().value);
+  const key=randomUUID();
+  playableRecordings.set(key,filePath);
+  return key;
+}
 let saveSettings = {};
 const locale = advancedEdition ? require('../assets/desktop-language.js') : null;
 function systemLanguage() {
@@ -76,7 +83,10 @@ function startLocalAppServer() {
         response.writeHead(405).end('Method Not Allowed');
         return;
       }
-      const url = new URL(request.url, 'http://127.0.0.1');
+      if(request.headers.host!==new URL(localAppOrigin).host || (request.headers.origin && request.headers.origin!==localAppOrigin)){
+        response.writeHead(403).end();return;
+      }
+      const url = new URL(request.url, localAppOrigin);
       if (url.pathname.startsWith('/recordings/')) {
         const recordingPath = playableRecordings.get(url.pathname.slice('/recordings/'.length));
         if (!recordingPath) { response.writeHead(404).end(); return; }
@@ -84,11 +94,14 @@ function startLocalAppServer() {
         return;
       }
       const pathname = decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname);
+      if(pathname!=='/index.html'&&!pathname.startsWith('/assets/')){response.writeHead(404).end();return}
       const filePath = path.resolve(appRoot, `.${pathname}`);
       if (filePath !== appRoot && !filePath.startsWith(`${appRoot}${path.sep}`)) {
         response.writeHead(403).end('Forbidden');
         return;
       }
+      if(pathname!=='/index.html' && !filePath.startsWith(path.join(appRoot,'assets')+path.sep)){response.writeHead(403).end();return}
+      if(!app.isPackaged && !(await fs.realpath(filePath)).startsWith((await fs.realpath(appRoot))+path.sep)){response.writeHead(403).end();return}
       const data = await fs.readFile(filePath);
       response.writeHead(200, {
         'Content-Type': MIME_TYPES[path.extname(filePath).toLowerCase()] || 'application/octet-stream',
@@ -118,45 +131,87 @@ function safeSuggestedName(value, format = 'webm') {
   return name.toLowerCase().endsWith(`.${format}`) ? name : `${name}.${format}`;
 }
 
-async function closeActiveRecording({ remove = false } = {}) {
-  if (!activeRecording) return;
-  const { handle, filePath, live } = activeRecording;
-  activeRecording = null;
-  try { if (live) { if (remove) await live.cancel(); else await live.finalize(); } else if (handle) await handle.close(); } catch (_) {}
-  if (remove) {
-    try { await fs.unlink(filePath); } catch (_) {}
-  }
+const safety=require('./recording-safety');
+const journal=()=>path.join(app.getPath('userData'),'pending-recordings');
+const reserve=safety.exclusive();
+function finishRecording(take,remove=false){
+  if(take.finishing)return take.finishing;
+  take.finishing=(async()=>{
+    try {
+      if(take.dir){
+        if(!take.live||remove){
+          if(take.live)await take.live.cancel();
+          return;
+        }
+        const bytesWritten=await take.live.finalize();
+        const filePath=await safety.publish(take);
+        return {filePath,bytesWritten};
+      }
+      if(take.live){
+        if(remove)await take.live.cancel();
+        else return {filePath:take.filePath,bytesWritten:await take.live.finalize()};
+      }else if(take.handle){await take.handle.sync();await take.handle.close()}
+      if(remove)await fs.unlink(take.filePath);
+      return {filePath:take.filePath,bytesWritten:take.bytesWritten};
+    }finally{
+      if(take.dir)await safety.discardEmpty(take);
+      if(activeRecording===take)activeRecording=null;
+    }
+  })();
+  return take.finishing;
 }
+async function closeActiveRecording({remove=false}={}){
+  if(activeRecording)await finishRecording(activeRecording,remove).catch(error=>console.error(error.message));
+}
+
+function trusted(event){
+  const web=mainWindow?.webContents;
+  return web && event.sender===web && event.senderFrame===web.mainFrame;
+}
+function registerRequest(channel,handler){
+  ipcMain.handle(channel,(event,...args)=>{
+    if(!trusted(event))throw Error('Invalid recorder window');
+    const action=()=>handler(event,...args);
+    return ['recording:prepare','media:export','capture:test-mic','mac:mic-test'].includes(channel)?reserve(action):action();
+  });
+}
+function registerMessage(channel,handler){
+  ipcMain.on(channel,(event,...args)=>{
+    if(trusted(event))handler(event,...args);
+    else event.returnValue=null;
+  });
+}
+
 
 const portrait=advancedEdition && process.platform==='win32' && require('./native-portrait').createPortrait(path.join(path.dirname(pathForRustBinary()),'portrait'));
 function registerRecordingHandlers() {
   if(portrait){
-    ipcMain.handle('portrait:infer',(event,frame)=>{
+    registerRequest('portrait:infer',(event,frame)=>{
       if(event.sender!==mainWindow?.webContents)throw Error('人像來源無效');
       return portrait.infer(frame);
     });
-    ipcMain.on('portrait:stop',event=>{if(event.sender===mainWindow?.webContents)portrait.close()});
+    registerMessage('portrait:stop',event=>{if(event.sender===mainWindow?.webContents)portrait.close()});
   }
   if (advancedEdition) {
-    ipcMain.on('language:get', event => {
+    registerMessage('language:get', event => {
       event.returnValue = {system:systemLanguage(), preference:saveSettings.language || 'auto'};
     });
-    ipcMain.handle('language:set', async (event, language) => {
+    registerRequest('language:set', async (event, language) => {
       if (event.sender !== mainWindow?.webContents || typeof language !== 'string' ||
           (language !== 'auto' && !Object.hasOwn(locale.languages,language))) throw Error('Invalid language');
       await updateSettings({language});
     });
   }
-  ipcMain.on('app:edition', event => { event.returnValue = advancedEdition ? 'advanced' : 'lite'; });
-  ipcMain.handle('media:import', async (_event, filePath) => {
+  registerMessage('app:edition', event => { event.returnValue = advancedEdition ? 'advanced' : 'lite'; });
+  registerRequest('media:import', async (_event, filePath) => {
     if (!advancedEdition || typeof filePath !== 'string' || !path.isAbsolute(filePath) || !/\.(webm|mp4|mkv|mov|m4v)$/i.test(filePath)) throw new Error('請選擇本機影片檔案。');
     const stat = await fs.stat(filePath);
     if (!stat.isFile()) throw new Error('影片檔案無效。');
-    const token = randomUUID(); playableRecordings.set(token,filePath);
+    const token=playbackToken(filePath);
     return { filePath, fileUrl: `${localAppOrigin}/recordings/${token}` };
   });
-  ipcMain.handle('media:cancel', () => { nativeMedia?.cancel(); });
-  ipcMain.handle('media:export', async (_event, options) => {
+  registerRequest('media:cancel', () => { nativeMedia?.cancel(); });
+  registerRequest('media:export', async (_event, options) => {
     if (!nativeMedia) throw new Error('此功能需要進階版。');
     if (activeRecording || nativeMedia.busy) throw new Error('請等候目前錄影或影片處理完成。');
     if (![...playableRecordings.values()].includes(options?.filePath)) throw new Error('請先載入影片。');
@@ -174,25 +229,25 @@ function registerRecordingHandlers() {
       audioOnly:!!options.audioOnly,mbps:options.mbps,splitAt:options.splitAt,
       volume: Array.isArray(options.volume) ? options.volume.slice(0,500) : []
     }, progress => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('media:progress',progress); });
-    const token = randomUUID(); playableRecordings.set(token,result.filePath);
+    const token=playbackToken(result.filePath);
     return {...result,fileUrl:`${localAppOrigin}/recordings/${token}`};
   });
-  ipcMain.handle('recording:configure-shortcuts', (_event, bindings) => shortcuts.configure(bindings));
-  ipcMain.on('app:version', event => { event.returnValue = app.getVersion(); });
-  ipcMain.handle('app:check-updates', () => checkForUpdates(app.getVersion(),advancedEdition ? 'advanced' : 'lite'));
-  ipcMain.handle('app:open-releases', () => shell.openExternal(releasesUrl));
-  ipcMain.on('settings:initial-preferences', event => { event.returnValue = saveSettings.preferences || {}; });
-  ipcMain.handle('settings:save-preferences', async (_event, preferences) => {
+  registerRequest('recording:configure-shortcuts', (_event, bindings) => shortcuts.configure(bindings));
+  registerMessage('app:version', event => { event.returnValue = app.getVersion(); });
+  registerRequest('app:check-updates', () => checkForUpdates(app.getVersion(),advancedEdition ? 'advanced' : 'lite'));
+  registerRequest('app:open-releases', () => shell.openExternal(releasesUrl));
+  registerMessage('settings:initial-preferences', event => { event.returnValue = saveSettings.preferences || {}; });
+  registerRequest('settings:save-preferences', async (_event, preferences) => {
     if (!preferences || typeof preferences !== 'object' || JSON.stringify(preferences).length > 50000) throw new Error('設定資料無效');
     await updateSettings({ preferences });
   });
-  ipcMain.handle('recording:indicator', (_event, state) => {
+  registerRequest('recording:indicator', (_event, state) => {
     if (!['recording', 'paused', 'idle'].includes(state)) return false;
     recordingIndicator.setState(state);
     return true;
   });
-  ipcMain.handle('settings:get-folder', () => saveSettings.recordingDirectory || '');
-  ipcMain.handle('settings:choose-folder', async () => {
+  registerRequest('settings:get-folder', () => saveSettings.recordingDirectory || '');
+  registerRequest('settings:choose-folder', async () => {
     const result = await dialog.showOpenDialog(mainWindow, {
       title:ui('選擇預設錄影影片儲存位置'),
       defaultPath: saveSettings.recordingDirectory || app.getPath('videos'),
@@ -204,12 +259,12 @@ function registerRecordingHandlers() {
     await updateSettings({ recordingDirectory: folder });
     return folder;
   });
-  ipcMain.handle('settings:clear-folder', async () => {
+  registerRequest('settings:clear-folder', async () => {
     await updateSettings({ recordingDirectory: '' });
     return '';
   });
   let testingMic=false;
-  if(advancedEdition && process.platform==='win32')ipcMain.handle('capture:test-mic',async({sender},name)=>{
+  if(advancedEdition && process.platform==='win32')registerRequest('capture:test-mic',async({sender},name)=>{
     if(testingMic||activeRecording)throw Error('請先結束錄影或麥克風測試。');
     testingMic=true;
     try{
@@ -234,12 +289,12 @@ function registerRecordingHandlers() {
       });
     }finally{testingMic=false}
   });
-  if(advancedEdition && process.platform==='win32')ipcMain.handle('capture:microphones',async()=>{
+  if(advancedEdition && process.platform==='win32')registerRequest('capture:microphones',async()=>{
     const exec=require('node:util').promisify(require('node:child_process').execFile);
     const {stdout}=await exec(pathForRustBinary(),['--microphones'],{timeout:10000,windowsHide:true});
     return JSON.parse(stdout).devices;
   });
-  ipcMain.handle('capture:rust-sources', async (_event, kind) => {
+  registerRequest('capture:rust-sources', async (_event, kind) => {
     if (!advancedEdition || process.platform !== 'win32') throw new Error('原生核心需要 Windows 進階版。');
     const sources = await listRustSources(pathForRustBinary(), kind);
     if (kind === 'screen') {
@@ -262,7 +317,7 @@ function registerRecordingHandlers() {
     }
     return sources;
   });
-  ipcMain.handle('recording:rust-start', async () => {
+  registerRequest('recording:rust-start', async () => {
     if (!activeRecording?.rustOptions || activeRecording.live) throw new Error('原生錄影尚未準備完成。');
     const recording = activeRecording;
     recording.live = createRustRecording(pathForRustBinary(), pathForNativeBinary(), recording.filePath, recording.rustOptions, event => {
@@ -271,15 +326,15 @@ function registerRecordingHandlers() {
     try { return await recording.live.ready; }
     catch (error) { await closeActiveRecording(); throw error; }
   });
-  ipcMain.handle('recording:camera-frame', (event, bytes) => {
+  registerRequest('recording:camera-frame', (event, bytes) => {
     if (event.sender !== mainWindow?.webContents || !activeRecording?.rustOptions?.processedCamera) return false;
     return activeRecording.live?.cameraFrame(bytes) ?? false;
   });
-  ipcMain.handle('recording:rust-pause', async (_event, value) => {
+  registerRequest('recording:rust-pause', async (_event, value) => {
     if (!activeRecording?.rustOptions || !activeRecording.live) throw new Error('原生錄影尚未開始。');
     await activeRecording.live.pause(!!value);
   });
-  ipcMain.handle('capture:list-sources', async (_event, kind) => {
+  registerRequest('capture:list-sources', async (_event, kind) => {
     const types = kind === 'screen' ? ['screen'] : ['window'];
     const sources = await desktopCapturer.getSources({
       types,
@@ -294,7 +349,7 @@ function registerRecordingHandlers() {
     }));
   });
 
-  ipcMain.handle('capture:select-source', async (_event, selection) => {
+  registerRequest('capture:select-source', async (_event, selection) => {
     selectedCapture = {
       id: String(selection?.id || ''),
       includeAudio: Boolean(selection?.includeAudio)
@@ -302,7 +357,7 @@ function registerRecordingHandlers() {
     return Boolean(selectedCapture.id);
   });
 
-  ipcMain.handle('recording:prepare', async (_event, request) => {
+  registerRequest('recording:prepare', async (_event, request) => {
     if(testingMic)throw Error('麥克風測試尚未完成。');
     if(advancedEdition && request?.engine!=='rust')throw Error('Windows 進階版只支援 Rust 原生錄影。');
     if (nativeMedia?.busy) throw new Error('影片處理中，請完成後再錄影。');
@@ -326,33 +381,34 @@ function registerRecordingHandlers() {
     const checkFolder=folder=>require('./windows-storage').checkSpace(folder,rustOptions);
     if (saveSettings.recordingDirectory) {
       if(rustOptions)storage=await checkFolder(saveSettings.recordingDirectory);
-      try { created = await createUniqueRecording(saveSettings.recordingDirectory, name, format); }
+      try { created = rustOptions ? await safety.stage(saveSettings.recordingDirectory,name,format,journal()) : await createUniqueRecording(saveSettings.recordingDirectory, name, format); }
       catch (error) { throw new Error('預設儲存資料夾無法寫入，請重新選擇資料夾：' + error.message); }
     } else {
       const result = await dialog.showSaveDialog(mainWindow, {
         title:ui('選擇錄影檔儲存位置'), defaultPath:path.join(app.getPath('videos'),name),
         filters:[{name:`${format.toUpperCase()} 影片`,extensions:[format]}],
-        properties:['createDirectory','showOverwriteConfirmation']
+        properties:['createDirectory']
       });
       if (result.canceled || !result.filePath) return {canceled:true};
       const filePath = result.filePath.toLowerCase().endsWith(`.${format}`) ? result.filePath : `${result.filePath}.${format}`;
       if(rustOptions)storage=await checkFolder(path.dirname(filePath));
-      created = {filePath,handle:await fs.open(filePath,'w')};
+      created = rustOptions ? await safety.stage(path.dirname(filePath),path.basename(filePath),format,journal()) : await createUniqueRecording(path.dirname(filePath),path.basename(filePath),format);
     }
     activeRecording = {...created,bytesWritten:0,format,rustOptions};
     if (rustOptions) {
-      await created.handle.close(); activeRecording.handle = null;
+      activeRecording.handle = null;
     } else if (format !== 'webm') {
       await created.handle.close();
       activeRecording.handle = null;
       activeRecording.live = createLiveRecording(pathForNativeBinary(),created.filePath,{format,quality:options.quality,codec:options.codec});
     }
-    return {canceled:false,filePath:created.filePath,storage};
+    return {canceled:false,filePath:created.target || created.filePath,storage};
   });
 
-  ipcMain.handle('recording:append', async (_event, arrayBuffer) => {
+  registerRequest('recording:append', async (_event, arrayBuffer) => {
     if (!activeRecording) throw new Error('錄影檔尚未建立。');
     if (activeRecording.rustOptions) throw new Error('原生模式不接受瀏覽器畫面資料。');
+    if(!Number.isSafeInteger(arrayBuffer?.byteLength)||arrayBuffer.byteLength>32*1024*1024)throw Error('Invalid chunk');
     const buffer = Buffer.from(arrayBuffer);
     if (activeRecording.live) {
       activeRecording.bytesWritten = await activeRecording.live.append(buffer);
@@ -368,25 +424,20 @@ function registerRecordingHandlers() {
     return { bytesWritten: activeRecording.bytesWritten };
   });
 
-  ipcMain.handle('recording:finalize', async () => {
+  registerRequest('recording:finalize', async () => {
     if (!activeRecording) throw new Error('找不到正在寫入的錄影檔。');
-    const { filePath, handle, live, format } = activeRecording;
-    let bytesWritten;
-    try {
-      if (live) bytesWritten = await live.finalize();
-      else { await handle.sync(); await handle.close(); bytesWritten = activeRecording.bytesWritten; }
-    } finally { activeRecording = null; }
-    const token = randomUUID();
-    playableRecordings.set(token, filePath);
+    const { live, format } = activeRecording;
+    const {filePath,bytesWritten}=await finishRecording(activeRecording);
+    const token=playbackToken(filePath);
     return { filePath, fileUrl: `${localAppOrigin}/recordings/${token}`, bytesWritten, format, seconds:live?.result?.seconds };
   });
 
-  ipcMain.handle('recording:cancel', async () => {
+  registerRequest('recording:cancel', async () => {
     await closeActiveRecording({ remove: true });
     return true;
   });
 
-  ipcMain.handle('recording:show-in-folder', async (_event, filePath) => {
+  registerRequest('recording:show-in-folder', async (_event, filePath) => {
     if (!filePath || !path.isAbsolute(filePath)) return false;
     shell.showItemInFolder(filePath);
     return true;
@@ -425,12 +476,15 @@ function createWindow() {
     return { action: 'deny' };
   });
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (new URL(url).origin !== localAppOrigin) {
+    if (url!==localAppOrigin+'/index.html') {
       event.preventDefault();
       openExternalLink(url);
     }
   });
   mainWindow.webContents.on('render-process-gone', () => { if(portrait)portrait.close(); recordingIndicator.dispose(); shortcuts.clear(); closeActiveRecording().catch(console.error); });
+  mainWindow.webContents.once('did-finish-load',()=>{
+    if(advancedEdition)safety.offerRecovery(journal(),mainWindow,dialog,shell,pathForNativeBinary(),ui).catch(console.error);
+  });
   mainWindow.loadURL(`${localAppOrigin}/index.html`);
   mainWindow.on('closed', () => { if(portrait)portrait.close(); recordingIndicator.dispose(); shortcuts.clear(); mainWindow = null; });
 }
