@@ -269,6 +269,13 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
     }
     var testing=false
     var meterTime=0.0
+    var receivedAudio=Set<Int32>()
+    var warnedAudio=Set<Int32>()
+    func warnAudio(_ id:Int32){
+        if warnedAudio.insert(id).inserted {
+            send("warning",["message":id==0 ? "系統音訊未收到資料。":"麥克風未收到資料。"])
+        }
+    }
     var peak:Float=0
     func startMic() throws {
             let id=o.microphoneName ?? ""
@@ -345,7 +352,12 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
                     self.storageChecks+=1
                     if self.storageChecks%5==0 {self.checkStorage()}
                     if self.stopping {return}
-                    var progress:[String:Any]=["seconds":tick(self.clock,now(),3)]
+                    let seconds=tick(self.clock,now(),3)
+                if seconds >= 5 {
+                    if self.o.systemAudio && !self.receivedAudio.contains(0) {self.warnAudio(0)}
+                    if self.o.microphone && !self.receivedAudio.contains(1) {self.warnAudio(1)}
+                }
+                var progress:[String:Any]=["seconds":seconds]
                     if let gb=self.freeGB {progress["freeGB"]=gb}
                     if let remaining=self.remainingSeconds {progress["remainingSeconds"]=remaining}
                     send("progress",progress)
@@ -395,7 +407,11 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
         guard !stopping,(testing || clock != nil),b.isValid else {return}
         guard let desc=b.formatDescription,let fmt=CMAudioFormatDescriptionGetStreamBasicDescription(desc)?.pointee,
               fmt.mSampleRate==48000,fmt.mBitsPerChannel==32,fmt.mFormatFlags & kAudioFormatFlagIsFloat != 0,
-              (1...2).contains(fmt.mChannelsPerFrame) else {fail("音訊格式不相容，請檢查 Mac 音訊裝置。")}
+              (1...2).contains(fmt.mChannelsPerFrame) else {
+            if testing {fail("音訊格式不相容，請檢查 Mac 音訊裝置。")}
+            warnAudio(id)
+            return
+        }
         let list=AudioBufferList.allocate(maximumBuffers:2)
         defer {free(list.unsafeMutablePointer)}
         var block:CMBlockBuffer?
@@ -405,6 +421,7 @@ final class Capture:NSObject,SCStreamOutput,SCStreamDelegate,AVCaptureAudioDataO
         guard code==0,list.count>0,n>0 else {return}
         let stride=Int32(list[0].mNumberChannels)
         guard list.allSatisfy({$0.mData != nil && Int($0.mDataByteSize)>=n*Int(stride)*4}) else {return}
+        receivedAudio.insert(id)
         let left=list[0].mData!.assumingMemoryBound(to:Float.self)
         let right=list.count==2 ? list[1].mData!.assumingMemoryBound(to:Float.self) : left.advanced(by:Int(stride)-1)
         if id==1 {

@@ -78,7 +78,7 @@ async function listRustSources(binary, kind) {
 }
 function createRustRecording(binary, ffmpeg, filePath, options, onEvent = () => {}, spawnProcess = spawn) {
   const config = { ...validateRustOptions(options), output:filePath, ffmpeg };
-  const child = spawnProcess(binary, [], { windowsHide:true, stdio:['pipe','pipe','pipe'] });
+  const child = spawnProcess(binary, [], { detached:process.platform==='darwin', windowsHide:true, stdio:['pipe','pipe','pipe'] });
   let error = null, stderr = '', finished = null, ended = false, stopping = false, lastEvent = Date.now();
   let readyResolve, readyReject, pauseWaiter;
   const ready = new Promise((resolve, reject) => { readyResolve = resolve; readyReject = reject; });
@@ -87,7 +87,9 @@ function createRustRecording(binary, ffmpeg, filePath, options, onEvent = () => 
   const recovery = () => `\n影片與復原暫存檔位置：${filePath}`;
   const terminate = () => {
     if (process.platform === 'win32' && child.pid) execFile('taskkill', ['/pid',String(child.pid),'/t','/f'], {windowsHide:true}, () => {});
-    else child.kill();
+    else if(process.platform==='darwin' && child.pid && spawnProcess===spawn){
+      try{process.kill(-child.pid,'SIGTERM')}catch{child.kill()}
+    }else child.kill();
   };
   const done = new Promise(resolve => {
     child.once('error', err => { error = err; readyReject(err); });

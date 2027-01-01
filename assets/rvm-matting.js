@@ -57,8 +57,8 @@
         this.width = width;
         this.height = height;
       }
-      const inputCanvas = document.createElement('canvas');
-      inputCanvas.width = width; inputCanvas.height = height;
+      const inputCanvas = this.inputCanvas ||= document.createElement('canvas');
+      if(inputCanvas.width!==width || inputCanvas.height!==height){inputCanvas.width = width; inputCanvas.height = height;}
       const ictx = inputCanvas.getContext('2d', { willReadFrequently: true });
       ictx.drawImage(frame, 0, 0, width, height);
       const pixels = ictx.getImageData(0, 0, width, height).data;
@@ -75,13 +75,14 @@
         src: tensor,
         downsample_ratio: new this.ort.Tensor('float32', new Float32Array([ratio]), [1])
       };
+      const fresh=!this.states;
       if (this.states) Object.assign(feeds, this.states);
       else for (const n of ['r1i', 'r2i', 'r3i', 'r4i']) feeds[n] = new this.ort.Tensor('float32', new Float32Array([0]), [1, 1, 1, 1]);
       let out;
       try {
         this.stage = '執行 RVM 推論';
         out = await this.session.run(feeds);
-      } finally { tensor.dispose(); feeds.downsample_ratio.dispose(); }
+      } finally { tensor.dispose(); feeds.downsample_ratio.dispose(); if(fresh) for(const key of ["r1i","r2i","r3i","r4i"])feeds[key].dispose(); }
       this.stage = '處理 RVM 推論結果';
       const pha = out.pha;
       const outH = pha.dims[2], outW = pha.dims[3], outPlane = outW * outH;

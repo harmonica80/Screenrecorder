@@ -1,0 +1,32 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs/promises');
+const path=require('node:path');
+const {stage,publish,discardEmpty,exclusive}=require('./recording-safety');
+test('cancel, interruption and concurrent destination creation preserve files', async t=>{
+  const dir=await fs.mkdtemp(path.join(require('node:os').tmpdir(),'sr-check-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const make=()=>stage(dir,'01.mp4','mp4',path.join(dir,'journal'));
+  const target=path.join(dir,'01.mp4');
+  await fs.writeFile(target,'original');
+  const cancelled=await make();
+  await discardEmpty(cancelled);
+  const take=await make();
+  await fs.writeFile(take.filePath,'video');
+  await discardEmpty(take);
+  assert.equal(await fs.readFile(take.filePath,'utf8'),'video');
+  await fs.writeFile(path.join(dir,'01 (1).mp4'),'another');
+  const saved=await publish(take);
+  assert.equal(path.basename(saved),'01 (2).mp4');
+  assert.equal(await fs.readFile(target,'utf8'),'original');
+  assert.equal(await fs.readFile(saved,'utf8'),'video');
+});
+test('exclusive reservation persists across awaits and releases on failure',async()=>{
+  const run=exclusive();
+  let finish;
+  const a=run(()=>new Promise(resolve=>{finish=resolve}));
+  await assert.rejects(run(()=>1));
+  finish();await a;
+  await assert.rejects(run(()=>{throw Error()}));
+  assert.equal(await run(()=>2),2);
+});

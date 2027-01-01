@@ -1,6 +1,21 @@
 (() => {
 // Keep Traditional Chinese as the source text. Each row: zh-CN, en, ja, ko.
 const messages = {
+  "按「開始擷取與錄製」選擇要錄製的畫面": ["点击「开始录制」选择画面","Click Start recording to select a screen.","録画開始を押して画面を選択します。","녹화 시작을 눌러 화면을 선택하세요."],
+  "姓名牌文字":["姓名牌文字","Name tag","名札","이름표"],
+  "無法切換攝影機，已保留原裝置。":["无法切换摄像头，保留原设备。","Camera switch failed. Previous device retained.","カメラを変更できないため元の機器を使用します。","카메라를 전환할 수 없어 기존 장치를 유지합니다."],
+  "大型影片略過波形分析，仍可剪輯。":["大文件跳过波形分析，仍可剪辑。","Waveform skipped for large files. Editing is available.","大きな動画の波形は省略します。編集できます。","대용량 영상의 파형은 생략됩니다. 편집은 가능합니다."],
+  "影片定位失敗，請重新載入影片。":["定位失败，请重新加载。","Seek failed. Reload the video.","動画を再読み込みしてください。","동영상을 다시 로드하세요."],
+  "發現未完成的錄影":["发现未完成的录制","Unfinished recording found","未完了の録画があります","완료되지 않은 녹화 발견"],
+  "復原會另存新檔，暫存影片可能沒有聲音。原始資料會保留。":["恢复为新文件，可能无声。保留原始数据。","Recovery creates a new file, possibly without sound. Original data is retained.","別ファイルに復元します。音声がない場合があります。元データは保持します。","새 파일로 복구합니다. 소리가 없을 수 있습니다. 원본은 유지됩니다."],
+  "嘗試復原":["尝试恢复","Recover","復元","복구"],
+  "開啟資料夾":["打开文件夹","Open folder","フォルダーを開く","폴더 열기"],
+  "稍後處理":["稍后处理","Later","後で","나중에"],
+  "不再提醒此檔":["不再提示该文件","Dismiss this file","このファイルを無視","이 파일 다시 알리지 않기"],
+  "無法自動復原，已保留原始資料。":["无法自动恢复，保留原始数据。","Recovery failed. Original data is retained.","復元できません。元データは保持します。","복구 실패. 원본이 보존되었습니다."],
+  "系統音訊未收到資料。":["未收到系统音频。","No system audio received.","システム音声を受信できません。","시스템 오디오를 수신하지 못했습니다."],
+  "麥克風未收到資料。":["未收到麦克风音频。","No microphone audio received.","マイク音声を受信できません。","마이크 오디오를 수신하지 못했습니다."],
+
   "視窗": ["窗口","Window","ウィンドウ","창"],
   "選取的視窗已關閉或不在畫面上": ["所选窗口已关闭或不在屏幕上","The window is closed or off screen","ウィンドウが閉じているか画面外です","창이 닫혔거나 화면에 없습니다"],
   "請顯示視窗後重新選擇": ["请显示窗口后重新选择","Show the window and select it again","ウィンドウを表示して選び直してください","창을 표시하고 다시 선택하세요"],
