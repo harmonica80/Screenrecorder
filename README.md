@@ -7,17 +7,28 @@
 | 平台 | 開啟或下載 | 使用方式 |
 | --- | --- | --- |
 | 線上版 | [開啟螢幕錄影工具](https://harmonica80.github.io/Screenrecorder/) | 在瀏覽器選擇螢幕、視窗或分頁，錄完後下載影片 |
-| Windows 10／11 x64 | [進階版 0.3.2 · 免安裝 EXE](https://github.com/harmonica80/Screenrecorder/releases/download/advanced-v0.3.2/Screenrecorder-Pro-Advanced-0.3.2-Portable.exe) | 下載後執行 |
-| Mac · Apple 晶片（M 系列） | [進階版 0.3.2 · ARM64 DMG](https://github.com/harmonica80/Screenrecorder/releases/download/advanced-v0.3.2/Screenrecorder-Pro-Advanced-0.3.2-Mac-arm64.dmg) | macOS 14.2 以上，開啟 DMG 後將程式拖到「應用程式」 |
-| Mac · Intel | [進階版 0.3.2 · x64 DMG](https://github.com/harmonica80/Screenrecorder/releases/download/advanced-v0.3.2/Screenrecorder-Pro-Advanced-0.3.2-Mac-x64.dmg) | macOS 14.2 以上，安裝方式同上 |
+| Windows 10／11 x64 | [進階版 0.3.3 · 免安裝 EXE](https://github.com/harmonica80/Screenrecorder/releases/download/advanced-v0.3.3/Screenrecorder-Pro-Advanced-0.3.3-Portable.exe) | 下載後執行 |
+| Mac · Apple 晶片（M 系列） | [進階版 0.3.3 · ARM64 DMG](https://github.com/harmonica80/Screenrecorder/releases/download/advanced-v0.3.3/Screenrecorder-Pro-Advanced-0.3.3-Mac-arm64.dmg) | macOS 14.2 以上，開啟 DMG 後將程式拖到「應用程式」 |
+| Mac · Intel | [進階版 0.3.3 · x64 DMG](https://github.com/harmonica80/Screenrecorder/releases/download/advanced-v0.3.3/Screenrecorder-Pro-Advanced-0.3.3-Mac-x64.dmg) | macOS 14.2 以上，安裝方式同上 |
 
-[正式版發布說明](https://github.com/harmonica80/Screenrecorder/releases/tag/advanced-v0.3.2) · [SHA-256 校驗碼](https://github.com/harmonica80/Screenrecorder/releases/download/advanced-v0.3.2/SHA256SUMS.txt) · [歷史版本](https://github.com/harmonica80/Screenrecorder/releases)
+[正式版發布說明](https://github.com/harmonica80/Screenrecorder/releases/tag/advanced-v0.3.3) · [SHA-256 校驗碼](https://github.com/harmonica80/Screenrecorder/releases/download/advanced-v0.3.3/SHA256SUMS.txt) · [歷史版本](https://github.com/harmonica80/Screenrecorder/releases)
 
 Mac 使用者可從「蘋果選單 → 關於這台 Mac」查看晶片或處理器。Mac 版採本機簽署，尚未取得 Apple Developer ID 簽章與公證，macOS 可能阻擋開啟。Windows 免安裝檔未使用發行者憑證簽署。請從本專案下載，確認檔案來源後再使用。
 
-## 進階版 0.3.2 更新重點
+## 進階版 0.3.3 更新重點
 
-修正 Windows 與 Mac 進階版的下載連結。檢查更新後，按「開啟版本下載頁」即可前往 [README 的下載表格](https://github.com/harmonica80/Screenrecorder/blob/main/README.md)，依電腦平台選擇安裝檔。舊版使用者可直接從上方表格下載 0.3.2。
+- **錄影檔保護**　即使手動選到同名檔案，也會自動編號另存。若錄影中斷，下次啟動時發現可用的暫存影片，會詢問是否嘗試復原。復原結果可能不完整或缺少聲音，請先保留暫存資料。
+- **剪輯操作**　影片預覽移到時間軸上方，依用途分組顯示預覽、裁切、分割與完整影片處理按鈕。大型影片會略過波形分析，仍可剪輯。
+- **攝影機與音訊**　改善快速切換攝影機時的畫面更新。Mac 若在錄影開始後 5 秒仍未收到已啟用音源的資料，會顯示提醒。
+- **錄影設定**　姓名牌預設關閉。麥克風維持預設勾選，啟用「儲存上次錄影設定」時會保留您的選擇。
+
+### 線上版同步更新
+
+開始錄影前，若已勾選系統音訊卻未取得音軌，可選擇繼續或重新分享。停止後請等到「錄製完成」再下載。輸出選取區段會一併套用音量調整，也可以在處理中取消輸出。
+
+### 0.3.2 更新重點
+
+修正 Windows 與 Mac 進階版的下載連結。檢查更新後，按「開啟版本下載頁」即可前往 [README 的下載表格](https://github.com/harmonica80/Screenrecorder/blob/main/README.md)。
 
 ### 0.3.1 更新重點
 
