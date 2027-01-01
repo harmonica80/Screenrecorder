@@ -1,5 +1,5 @@
 const https = require('node:https');
-const releasesUrl = 'https://github.com/harmonica80/Screenrecorder/releases';
+const releasesUrl = 'https://github.com/harmonica80/Screenrecorder/blob/main/README.md';
 function findUpdate(releases, currentVersion, edition = 'lite') {
   const parse = value => {
     const match = /^(?:advanced-)?v?(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/.exec(value);
